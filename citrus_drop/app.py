@@ -14,8 +14,9 @@ from .jobs import BatchResult, run_batch
 from .models import available_operations
 from .native import GestureState, WindowsInput
 from .storage import Settings, app_directory
+from .theme import COLORS, STYLESHEET
 from .typography import configure_typography
-from .ui import MainWindow, WheelWindow, STYLESHEET
+from .ui import MainWindow, WheelWindow
 
 
 def application_icon() -> QIcon:
@@ -33,9 +34,9 @@ def application_icon() -> QIcon:
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor("#FFAA5C"))
+    painter.setBrush(QColor(COLORS["citrus"]))
     painter.drawEllipse(5, 5, 54, 54)
-    painter.setPen(QColor("#10151E"))
+    painter.setPen(QColor(COLORS["on_citrus"]))
     font = QFont()
     font.setPixelSize(38)
     font.setBold(True)
@@ -199,6 +200,10 @@ class Controller(QObject):
         if self.busy:
             answer = QMessageBox.question(self.window, "Citrus Drop", "진행 중인 작업을 취소하고 종료하시겠습니까?")
             if answer != QMessageBox.StandardButton.Yes:
+                return
+            if not self.busy:
+                # 확인 창이 열려 있는 동안 작업이 끝났으면 기다릴 완료 신호가 없습니다.
+                self.shutdown()
                 return
             self.exit_after_job = True
             self.timer.stop()

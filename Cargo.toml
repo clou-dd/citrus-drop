@@ -1,0 +1,58 @@
+[workspace]
+members = ["xtask"]
+
+[package]
+name = "citrus-drop"
+version = "0.4.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Local drag-and-drop file converter for Windows"
+license = "MIT"
+authors = ["clou-dd"]
+repository = "https://github.com/clou-dd/citrus-drop"
+publish = false
+
+[lib]
+name = "citrus_drop"
+
+[[bin]]
+name = "CitrusDrop"
+path = "src/main.rs"
+
+[dependencies]
+flate2 = "1"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "tiff", "gif", "webp"] }
+pdf-writer = "0.16"
+pdfium-render = { version = "0.9.8", default-features = false, features = ["pdfium_7881", "thread_safe"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+rfd = { version = "0.17", default-features = false }
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-18", "backend-winit", "renderer-software", "software-renderer-path", "accessibility", "raw-window-handle-06"] }
+tempfile = "3"
+tiff = "0.11"
+tiny-skia = "0.12"
+ttf-parser = "0.25"
+webp-lossy = { version = "0.2", features = ["simd", "vp8l"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+features = [
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Ole",
+    "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_DataExchange", "Win32_System_Memory",
+    "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+]

@@ -4,40 +4,16 @@ import math
 import os
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal, Slot, QPointF, QRectF
-from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtCore import Qt, Signal, Slot, QPointF, QRectF, QSize
+from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QIcon, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QProgressBar, QPushButton,
-                               QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget)
+                               QPlainTextEdit, QScrollArea, QStyle, QStyleOptionButton, QVBoxLayout, QWidget)
 
 from . import __version__
 from .models import available_operations, normalize_files
 from .storage import Settings, bundled_directory
-
-ORANGE = "#FFAA5C"
-STYLESHEET = """
-QWidget { background: #10151E; color: #F2F4F8; font-size: 14px; }
-QLabel { background: transparent; }
-QPushButton { background: #2A3547; border: 1px solid #3D495D; border-radius: 7px; padding: 8px 13px; }
-QPushButton:hover { background: #3A4961; }
-QPushButton:disabled { color: #758094; background: #202938; border-color: #293345; }
-QPushButton#quit:hover { background: #61323A; border-color: #8B4551; }
-QPushButton#run { background: #FFAA5C; color: #171D26; font-weight: 600; font-size: 15px; padding: 12px; }
-QPushButton#run:hover { background: #FFBB7E; }
-QPushButton#run:disabled { background: #66513D; color: #B5A18D; }
-QListWidget { background: #151C28; border: 1px solid #2D3747; border-radius: 7px; padding: 6px; }
-QListWidget::item { padding: 5px; border-radius: 4px; }
-QListWidget::item:selected { background: #344764; }
-QComboBox { background: #202B3C; border: 1px solid #46536A; border-radius: 6px; padding: 9px; }
-QComboBox QAbstractItemView { background: #202B3C; selection-background-color: #3B4D69; }
-QProgressBar { background: #263145; border: none; border-radius: 2px; height: 5px; }
-QProgressBar::chunk { background: #FFAA5C; }
-QCheckBox { spacing: 8px; }
-QToolTip { background: #28364B; color: white; border: 1px solid #52627A; padding: 4px; }
-QMenu { background: #202B3C; }
-QMenu::item { padding: 7px 20px; }
-QMenu::item:selected { background: #3A4961; }
-"""
+from .theme import COLORS, FONT_BODY, FONT_SMALL, FONT_STRONG, FONT_SUBHEADING, STYLESHEET
 
 
 def local_files(event) -> list[Path]:
@@ -50,24 +26,106 @@ def local_files(event) -> list[Path]:
         return []
 
 
+def make_button(text, callback, role=None, name=None) -> QPushButton:
+    """클릭으로는 포커스를 받지 않아 포커스 테두리가 키보드 사용 중에만 보입니다."""
+    button = QPushButton(text)
+    button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+    if role:
+        button.setProperty("role", role)
+    if name:
+        button.setObjectName(name)
+    button.clicked.connect(callback)
+    return button
+
+
+def make_label(text, role="muted") -> QLabel:
+    label = QLabel(text)
+    label.setWordWrap(True)
+    label.setProperty("role", role)
+    return label
+
+
+def draw_stroke(widget, color, points):
+    painter = QPainter(widget)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(QColor(COLORS[color]), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    painter.drawPolyline(points)
+    painter.end()
+
+
+class FormatBox(QComboBox):
+    """화면 배율과 관계없이 선명하도록 화살표를 직접 그립니다."""
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        x, y = self.width() - 20, self.height() / 2
+        draw_stroke(self, "muted" if self.isEnabled() else "disabled",
+                    [QPointF(x - 4, y - 2), QPointF(x, y + 2), QPointF(x + 4, y - 2)])
+
+    def wheelEvent(self, event):
+        # 화면을 스크롤하다가 출력 형식이 바뀌지 않게 합니다.
+        event.ignore()
+
+
+class CheckBox(QCheckBox):
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.isChecked():
+            return
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        center = QRectF(self.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, self)).center()
+        draw_stroke(self, "on_citrus" if self.isEnabled() else "disabled",
+                    [center + QPointF(-4, 0), center + QPointF(-1, 3), center + QPointF(4, -3)])
+
+
+class HintList(QListWidget):
+    """비어 있을 때 안내 문구를 표시하고, 긴 이름은 가운데를 줄입니다."""
+
+    def __init__(self, hint, name):
+        super().__init__()
+        self.hint = hint
+        self.setAccessibleName(name)
+        self.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.count():
+            return
+        painter = QPainter(self.viewport())
+        painter.setPen(QColor(COLORS["muted"]))
+        painter.drawText(self.viewport().rect().adjusted(8, 0, -8, 0),
+                         Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self.hint)
+        painter.end()
+
+
 class DropArea(QFrame):
     files_dropped = Signal(list)
 
     def __init__(self):
         super().__init__()
         self.setAcceptDrops(True)
-        self.setStyleSheet("DropArea { background: #1B2432; border: 1px dashed #63738C; border-radius: 14px; }")
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 20, 22, 20)
-        heading = QLabel("여기로 파일을 끌어 놓으셔도 됩니다")
-        heading.setStyleSheet("font-size: 17px; font-weight: 600;")
-        layout.addWidget(heading)
-        hint = QLabel("이미지 · PDF · 영상 · 음성 · ZIP 압축")
-        hint.setStyleSheet("color: #A9B3C4;")
-        layout.addWidget(hint)
+        self.setProperty("active", False)
+        self.row = QHBoxLayout(self)
+        self.row.setContentsMargins(24, 24, 24, 24)
+        self.row.setSpacing(16)
+        words = QVBoxLayout()
+        words.setSpacing(4)
+        words.addWidget(make_label("여기에 파일을 놓으세요", "subheading"))
+        words.addWidget(make_label("이미지, PDF, 영상, 음성을 변환하고 다른 파일은 ZIP으로 묶습니다."))
+        self.row.addLayout(words, 1)
+
+    def set_active(self, active):
+        if self.property("active") != active:
+            self.setProperty("active", active)
+            self.style().unpolish(self)
+            self.style().polish(self)
 
     def dragEnterEvent(self, event):
-        if local_files(event):
+        accepted = bool(local_files(event))
+        self.set_active(accepted)
+        if accepted:
             event.setDropAction(Qt.DropAction.CopyAction)
             event.accept()
         else:
@@ -76,7 +134,12 @@ class DropArea(QFrame):
     def dragMoveEvent(self, event):
         self.dragEnterEvent(event)
 
+    def dragLeaveEvent(self, event):
+        self.set_active(False)
+        event.accept()
+
     def dropEvent(self, event):
+        self.set_active(False)
         files = local_files(event)
         if files:
             self.files_dropped.emit(files)
@@ -99,121 +162,149 @@ class MainWindow(QMainWindow):
         self.busy = False
         self.allow_close = False
         self.setWindowTitle("Citrus Drop")
-        self.resize(800, 900)
-        self.setMinimumSize(650, 660)
+        # 배율이 높은 노트북에서도 창이 작업 표시줄 밖으로 나가지 않게 합니다.
+        available = QGuiApplication.primaryScreen().availableGeometry()
+        self.setMinimumSize(650, 560)
+        self.resize(760, max(560, min(840, available.height() - 48)))
         self.setStyleSheet(STYLESHEET)
         central = QWidget()
         self.setCentralWidget(central)
         outer_layout = QVBoxLayout(central)
         outer_layout.setContentsMargins(0, 0, 0, 0)
         outer_layout.setSpacing(0)
-        header = QHBoxLayout()
-        header.setContentsMargins(28, 18, 28, 12)
-        header.setSpacing(8)
-        brand = QLabel("CITRUS DROP")
-        brand.setStyleSheet(f"color: {ORANGE}; font-weight: bold; letter-spacing: 2px;")
-        header.addWidget(brand, 1)
-        self.about_button = QPushButton("앱 정보")
-        self.about_button.setToolTip("버전, 제작 정보 및 라이선스를 확인합니다.")
-        self.about_button.clicked.connect(self.show_about)
-        header.addWidget(self.about_button)
-        self.close_button = QPushButton("창 닫기")
-        self.close_button.setToolTip("창을 닫습니다. 트레이를 사용할 수 있으면 백그라운드에서 계속 실행합니다.")
-        self.close_button.clicked.connect(self.close)
-        header.addWidget(self.close_button)
-        self.quit_button = QPushButton("프로그램 종료")
-        self.quit_button.setObjectName("quit")
-        self.quit_button.setToolTip("앱을 완전히 종료합니다. 진행 중인 작업이 있으면 취소 여부를 확인합니다.")
-        self.quit_button.clicked.connect(self.quit_requested.emit)
-        header.addWidget(self.quit_button)
-        outer_layout.addLayout(header)
+        outer_layout.addLayout(self._build_header())
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        scroll.setWidget(self._build_body())
         outer_layout.addWidget(scroll, 1)
-        body = QWidget()
-        scroll.setWidget(body)
-        layout = QVBoxLayout(body)
-        layout.setContentsMargins(28, 8, 28, 24)
-        layout.setSpacing(12)
-        heading = QLabel("파일을 놓으면, 변환됩니다.")
-        heading.setStyleSheet("font-size: 28px; font-weight: 600;")
-        layout.addWidget(heading)
-        layout.addWidget(self.label("탐색기에서 파일을 끌다가 Shift를 누르고, 원형 메뉴의 형식 위에 놓으세요."))
-        self.gesture_checkbox = QCheckBox("Shift 원형 메뉴 사용")
-        self.gesture_checkbox.setChecked(True)
-        layout.addWidget(self.gesture_checkbox)
-        drop_area = DropArea()
-        drop_area.files_dropped.connect(self.add_files)
-        layout.addWidget(drop_area)
-        toolbar = QHBoxLayout()
-        self.file_count = self.label("0개 파일 선택")
-        toolbar.addWidget(self.file_count, 1)
-        for text, callback in [("파일 추가", self.pick_files), ("위로", lambda: self.move_selected(-1)),
-                               ("아래로", lambda: self.move_selected(1)), ("비우기", self.clear_files)]:
-            button = QPushButton(text)
-            button.clicked.connect(callback)
-            toolbar.addWidget(button)
-        layout.addLayout(toolbar)
-        self.file_list = QListWidget()
-        self.file_list.setFixedHeight(110)
-        layout.addWidget(self.file_list)
-        layout.addWidget(self.label("출력 형식 / 작업"))
-        self.formats = QComboBox()
-        layout.addWidget(self.formats)
-        layout.addWidget(self.label("원본 폴더에 새 결과를 저장합니다. 기존 파일과 이름이 겹치면 번호를 붙입니다."))
-        layout.addWidget(self.label("PDF 만들기: 목록 순서대로 A4 페이지에 배치합니다. GIF·TIFF는 첫 프레임만 사용합니다.", small=True))
-        actions = QHBoxLayout()
-        self.run_button = QPushButton("변환 실행")
-        self.run_button.setObjectName("run")
-        self.run_button.clicked.connect(self.submit)
-        actions.addWidget(self.run_button, 1)
-        self.cancel_button = QPushButton("취소")
-        self.cancel_button.setEnabled(False)
-        self.cancel_button.clicked.connect(self.cancel_requested.emit)
-        actions.addWidget(self.cancel_button)
-        layout.addLayout(actions)
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 1)
-        self.progress.setValue(0)
-        self.progress.setTextVisible(False)
-        self.progress.setFixedHeight(5)
-        layout.addWidget(self.progress)
-        self.status = self.label("준비되었습니다. 파일은 서버로 업로드되지 않습니다.")
-        layout.addWidget(self.status)
-        settings_row = QHBoxLayout()
-        self.ffmpeg_status = self.label("")
-        settings_row.addWidget(self.ffmpeg_status, 1)
-        ffmpeg_button = QPushButton("FFmpeg 선택")
-        ffmpeg_button.clicked.connect(self.pick_ffmpeg)
-        settings_row.addWidget(ffmpeg_button)
-        layout.addLayout(settings_row)
-        layout.addWidget(self.label("PDF·WebP 기본 지원 · TXT 추출은 OCR을 사용하지 않습니다.", small=True))
-        layout.addWidget(self.label("작업 기록 · 이번 실행"))
-        self.history = QListWidget()
-        self.history.setFixedHeight(135)
-        layout.addWidget(self.history)
-        self.close_hint = self.label("창 닫기: 트레이에서 계속 실행 · 프로그램 종료: 앱 완전 종료", small=True)
-        layout.addWidget(self.close_hint)
-        layout.addStretch(1)
+        outer_layout.addWidget(self._build_footer())
         self.refresh_files()
         self.refresh_ffmpeg()
 
-    @staticmethod
-    def label(text, small=False):
-        label = QLabel(text)
-        label.setWordWrap(True)
-        label.setStyleSheet("color: #A9B3C4;" + ("font-size: 12px;" if small else ""))
-        return label
+    def _build_header(self):
+        header = QHBoxLayout()
+        header.setContentsMargins(32, 16, 20, 12)
+        header.setSpacing(4)
+        logo = QIcon(str(bundled_directory() / "assets" / "logo.png")).pixmap(QSize(28, 28), self.devicePixelRatioF())
+        if not logo.isNull():
+            mark = QLabel()
+            mark.setPixmap(logo)
+            header.addWidget(mark)
+            header.addSpacing(4)
+        header.addWidget(make_label("Citrus Drop", "brand"), 1)
+        self.about_button = make_button("앱 정보", self.show_about, "quiet")
+        self.about_button.setToolTip("버전, 제작 정보 및 라이선스를 확인합니다.")
+        header.addWidget(self.about_button)
+        self.close_button = make_button("창 닫기", self.close, "quiet")
+        self.close_button.setToolTip("창을 닫습니다. 트레이를 사용할 수 있으면 백그라운드에서 계속 실행합니다.")
+        header.addWidget(self.close_button)
+        self.quit_button = make_button("프로그램 종료", self.quit_requested.emit, "quiet", "quit")
+        self.quit_button.setToolTip("앱을 완전히 종료합니다. 진행 중인 작업이 있으면 취소 여부를 확인합니다.")
+        header.addWidget(self.quit_button)
+        return header
+
+    def _build_body(self):
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(32, 12, 32, 24)
+        layout.setSpacing(8)
+        layout.addWidget(make_label("파일을 놓으면, 변환됩니다.", "heading"))
+        layout.addWidget(make_label("탐색기에서 파일을 끌다가 Shift를 누르고, 원형 메뉴의 형식 위에 놓으세요."))
+        self.gesture_checkbox = CheckBox("Shift 원형 메뉴 사용")
+        self.gesture_checkbox.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.gesture_checkbox.setChecked(True)
+        layout.addWidget(self.gesture_checkbox, 0, Qt.AlignmentFlag.AlignLeft)
+        layout.addSpacing(12)
+        self.drop_area = DropArea()
+        self.drop_area.files_dropped.connect(self.add_files)
+        self.drop_area.row.addWidget(make_button("파일 추가", self.pick_files))
+        layout.addWidget(self.drop_area)
+
+        self.file_section = QWidget()
+        files = QVBoxLayout(self.file_section)
+        files.setContentsMargins(0, 8, 0, 0)
+        files.setSpacing(8)
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(4)
+        self.file_count = make_label("", "section")
+        toolbar.addWidget(self.file_count, 1)
+        self.up_button = make_button("위로", lambda: self.move_selected(-1), "quiet")
+        self.down_button = make_button("아래로", lambda: self.move_selected(1), "quiet")
+        for button in (self.up_button, self.down_button, make_button("비우기", self.clear_files, "quiet")):
+            toolbar.addWidget(button)
+        files.addLayout(toolbar)
+        self.file_list = HintList("", "변환할 파일 목록")
+        self.file_list.setFixedHeight(120)
+        self.file_list.currentRowChanged.connect(self.refresh_order_buttons)
+        files.addWidget(self.file_list)
+        layout.addWidget(self.file_section)
+
+        layout.addSpacing(16)
+        format_label = make_label("출력 형식", "section")
+        layout.addWidget(format_label)
+        self.formats = FormatBox()
+        self.formats.setPlaceholderText("파일을 추가하면 고를 수 있습니다")
+        self.formats.setAccessibleName("출력 형식")
+        format_label.setBuddy(self.formats)
+        layout.addWidget(self.formats)
+        layout.addWidget(make_label("결과는 원본과 같은 폴더에 저장합니다. 이름이 겹치면 번호를 붙입니다."))
+        self.image_hint = make_label("PDF는 목록 순서대로 A4 페이지에 배치합니다. GIF와 TIFF는 첫 프레임만 사용합니다.", "small")
+        layout.addWidget(self.image_hint)
+
+        layout.addSpacing(16)
+        layout.addWidget(make_label("작업 기록", "section"))
+        self.history = HintList("변환을 마치면 결과 파일의 위치가 여기에 표시됩니다.", "작업 기록")
+        self.history.setMinimumHeight(104)
+        layout.addWidget(self.history, 1)
+
+        settings_row = QHBoxLayout()
+        settings_row.setContentsMargins(0, 8, 0, 0)
+        self.ffmpeg_status = make_label("")
+        settings_row.addWidget(self.ffmpeg_status, 1)
+        settings_row.addWidget(make_button("FFmpeg 선택", self.pick_ffmpeg))
+        layout.addLayout(settings_row)
+        self.close_hint = make_label("창을 닫아도 트레이에서 계속 실행합니다. 완전히 끝내려면 프로그램 종료를 누르세요.", "small")
+        layout.addWidget(self.close_hint)
+        return body
+
+    def _build_footer(self):
+        """실행 버튼과 진행 상태는 스크롤 위치와 관계없이 항상 보입니다."""
+        footer = QFrame()
+        footer.setObjectName("footer")
+        layout = QVBoxLayout(footer)
+        layout.setContentsMargins(32, 12, 32, 16)
+        layout.setSpacing(12)
+        self.status = make_label("준비되었습니다. 파일은 서버로 업로드되지 않습니다.")
+        layout.addWidget(self.status)
+        self.progress = QProgressBar()
+        self.progress.setAccessibleName("변환 진행 상태")
+        self.progress.setRange(0, 1)
+        self.progress.setValue(0)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(4)
+        layout.addWidget(self.progress)
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.run_button = make_button("변환 실행", self.submit, name="run")
+        actions.addWidget(self.run_button, 1)
+        self.cancel_button = make_button("취소", self.cancel_requested.emit, name="cancel")
+        self.cancel_button.setEnabled(False)
+        actions.addWidget(self.cancel_button)
+        layout.addLayout(actions)
+        return footer
 
     def show_about(self):
         dialog = QDialog(self)
         dialog.setObjectName("about_dialog")
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        dialog.setWindowTitle("Citrus Drop · 정보 및 라이선스")
+        dialog.setWindowTitle("Citrus Drop 앱 정보")
         dialog.setWindowModality(Qt.WindowModality.WindowModal)
         dialog.resize(720, 600)
         layout = QVBoxLayout(dialog)
-        layout.addWidget(QLabel(f"Citrus Drop {__version__}"))
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(12)
+        layout.addWidget(make_label(f"Citrus Drop {__version__}", "subheading"))
         notices = QPlainTextEdit()
         notices.setReadOnly(True)
         parts = []
@@ -222,7 +313,7 @@ class MainWindow(QMainWindow):
                 content = (bundled_directory() / name).read_text(encoding="utf-8")
             except OSError:
                 content = "문서를 읽을 수 없습니다. 공식 저장소의 라이선스 안내를 확인해 주세요."
-            parts.append(f"===== {name} =====\n\n{content}")
+            parts.append(f"[{name}]\n\n{content}")
         notices.setPlainText("\n\n".join(parts))
         layout.addWidget(notices)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
@@ -262,13 +353,22 @@ class MainWindow(QMainWindow):
             item = QListWidgetItem(path.name)
             item.setToolTip(str(path))
             self.file_list.addItem(item)
-        self.file_count.setText(f"{len(self.files)}개 파일 선택")
+        self.file_count.setText(f"파일 {len(self.files)}개")
+        self.file_section.setVisible(bool(self.files))
         self.formats.clear()
         for operation in available_operations(self.files, self.settings.ffmpeg() is not None):
             self.formats.addItem(f"{operation.label}  ·  {operation.description}", operation.id)
         selected = self.formats.findData(previous)
-        self.formats.setCurrentIndex(selected if selected >= 0 else 0)
+        self.formats.setCurrentIndex(max(selected, 0) if self.formats.count() else -1)
+        self.formats.setEnabled(self.formats.count() > 0)
+        self.image_hint.setVisible(self.formats.findData("pdf") >= 0)
+        self.refresh_order_buttons()
         self.run_button.setEnabled(bool(self.files) and not self.busy)
+
+    def refresh_order_buttons(self, _row=None):
+        index = self.file_list.currentRow()
+        self.up_button.setEnabled(index > 0)
+        self.down_button.setEnabled(0 <= index < len(self.files) - 1)
 
     def submit(self):
         operation_id = self.formats.currentData()
@@ -289,23 +389,24 @@ class MainWindow(QMainWindow):
 
     def refresh_ffmpeg(self):
         executable = self.settings.ffmpeg()
-        self.ffmpeg_status.setText("FFmpeg 연결됨 · 영상 / 음성 사용 가능" if executable else "FFmpeg 미연결 · 이미지 / PDF / ZIP 사용 가능")
+        self.ffmpeg_status.setText("FFmpeg가 연결되어 영상과 음성도 변환할 수 있습니다." if executable else "영상과 음성을 변환하려면 FFmpeg를 연결하세요.")
         self.ffmpeg_status.setToolTip(str(executable or ""))
 
     def set_busy(self, busy):
         self.busy = busy
         self.cancel_button.setEnabled(busy)
         self.run_button.setEnabled(bool(self.files) and not busy)
+        self.run_button.setText("변환 중" if busy else "변환 실행")
         self.progress.setRange(0, 0 if busy else 1)
         if not busy:
             self.progress.setValue(0)
 
     @Slot(str, bool)
     def add_history(self, message, failed=False):
-        item = QListWidgetItem(datetime.now().strftime("%H:%M:%S") + "  " + message)
+        item = QListWidgetItem(datetime.now().strftime("%H:%M:%S") + ("  실패  " if failed else "  ") + message)
         item.setToolTip(message)
         if failed:
-            item.setForeground(QColor("#FF9B95"))
+            item.setForeground(QColor(COLORS["danger"]))
         self.history.insertItem(0, item)
         if self.history.count() > 100:
             self.history.takeItem(100)
@@ -328,6 +429,8 @@ class WheelWindow(QWidget):
     center = 190
     inner = 72
     outer = 174
+    gap = 0.018
+    corner = 8
 
     def __init__(self, settings: Settings):
         flags = Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus
@@ -335,7 +438,7 @@ class WheelWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAcceptDrops(True)
-        self.setFixedSize(380, 390)
+        self.setFixedSize(380, 420)
         self.settings = settings
         self.files = []
         self.operations = []
@@ -347,11 +450,10 @@ class WheelWindow(QWidget):
         self.hint = "파일을 메뉴 안으로 이동해 주세요"
         position = QCursor.pos()
         screen = self.screen() if self.isVisible() else None
-        from PySide6.QtGui import QGuiApplication
         screen = QGuiApplication.screenAt(position) or screen or QGuiApplication.primaryScreen()
         rect = screen.availableGeometry()
-        x = max(rect.left(), min(position.x() - self.width() // 2, rect.right() + 1 - self.width()))
-        y = max(rect.top(), min(position.y() - self.height() // 2, rect.bottom() + 1 - self.height()))
+        x = max(rect.left(), min(position.x() - self.center, rect.right() + 1 - self.width()))
+        y = max(rect.top(), min(position.y() - self.center, rect.bottom() + 1 - self.height()))
         self.move(x, y)
         self.show()
         self.update()
@@ -366,7 +468,7 @@ class WheelWindow(QWidget):
         angle = (math.atan2(y, x) + math.pi / 2 + step / 2) % math.tau
         index = int(angle / step)
         within = angle - index * step
-        return -1 if within < 0.018 or within > step - 0.018 else index
+        return -1 if within < self.gap or within > step - self.gap else index
 
     def _read_drag(self, event):
         files = local_files(event)
@@ -374,7 +476,12 @@ class WheelWindow(QWidget):
             self.files = files
             self.operations = available_operations(files, self.settings.ffmpeg() is not None)
         self.hover = self.hit(event.position())
-        self.hint = "원하는 형식에 놓으세요" if files else "로컬 파일만 지원합니다"
+        if not files:
+            self.hint = "이 PC에 저장된 파일만 변환할 수 있습니다"
+        elif self.hover >= 0:
+            self.hint = "마우스를 놓으면 실행합니다"
+        else:
+            self.hint = "원하는 형식 위로 이동하세요"
         self.update()
         return bool(files)
 
@@ -416,42 +523,53 @@ class WheelWindow(QWidget):
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
         painter.fillRect(self.rect(), QColor(0, 0, 0, 1))
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
-        painter.setPen(QPen(QColor("#343C4A"), 1))
-        painter.setBrush(QColor("#161B25"))
-        painter.drawEllipse(QPointF(self.center, self.center), self.outer + 4, self.outer + 4)
+        # 로고의 감귤 단면처럼 껍질 테두리 안에 모서리가 둥근 과육 조각을 둡니다.
+        middle = QPointF(self.center, self.center)
+        painter.setPen(QPen(QColor(COLORS["citrus"]), 3))
+        painter.setBrush(QColor(COLORS["ground"]))
+        painter.drawEllipse(middle, self.outer + 6, self.outer + 6)
         if self.operations:
             step = math.tau / len(self.operations)
             for index, operation in enumerate(self.operations):
                 angle = -math.pi / 2 + index * step
-                start, end = angle - step / 2 + 0.018, angle + step / 2 - 0.018
-                path = QPainterPath()
-                points = []
-                for radius, angles in [(self.outer, [start + (end - start) * j / 40 for j in range(41)]),
-                                       (self.inner, [end - (end - start) * j / 40 for j in range(41)])]:
-                    for point_angle in angles:
-                        points.append(QPointF(self.center + radius * math.cos(point_angle), self.center + radius * math.sin(point_angle)))
-                path.moveTo(points[0])
-                for point in points[1:]:
-                    path.lineTo(point)
-                path.closeSubpath()
                 active = index == self.hover
-                painter.fillPath(path, QColor(ORANGE if active else "#232B39"))
-                x, y = self.center + 121 * math.cos(angle), self.center + 121 * math.sin(angle)
-                self._text(painter, operation.label, x, y - 8, 13, "#171D26" if active else "#FFFFFF", True)
-                self._text(painter, "놓아서 실행" if active else "변환 / 작업", x, y + 16, 11, "#57402A" if active else "#9BA6B8")
-        self._text(painter, f"{len(self.files)}개 파일" if self.files else "CITRUS", self.center, self.center - 16, 13, ORANGE, True)
-        label = self.operations[self.hover].label if self.hover >= 0 else "SHIFT + DROP"
-        self._text(painter, label, self.center, self.center + 11, 10, "#FFFFFF")
+                color = QColor(COLORS["citrus" if active else "raised"])
+                painter.setPen(QPen(color, self.corner * 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                painter.setBrush(color)
+                painter.drawPath(self._segment(angle, step))
+                x, y = self.center + 124 * math.cos(angle), self.center + 124 * math.sin(angle)
+                self._text(painter, operation.label, x, y, FONT_BODY, "on_citrus" if active else "text", True)
+        if self.hover >= 0:
+            operation = self.operations[self.hover]
+            self._text(painter, operation.label, self.center, self.center - 16, FONT_SUBHEADING, "citrus", True)
+            self._text(painter, operation.description, self.center, self.center + 16, FONT_SMALL, "text", width=112, height=36)
+        elif self.files:
+            self._text(painter, f"파일 {len(self.files)}개", self.center, self.center, FONT_STRONG, "text", True)
+        else:
+            self._text(painter, "여기로 끌어오세요", self.center, self.center, FONT_BODY, "text", True)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#161B25"))
-        painter.drawRoundedRect(QRectF(34, 364, 312, 25), 8, 8)
-        self._text(painter, self.hint, self.center, 376, 11, "#CCD3DE")
+        painter.setBrush(QColor(COLORS["ground"]))
+        painter.drawRoundedRect(QRectF(50, 384, 280, 32), 16, 16)
+        self._text(painter, self.hint, self.center, 400, FONT_SMALL, "text", width=264)
+
+    def _segment(self, angle, step) -> QPainterPath:
+        """둥근 외곽선의 두께만큼 안쪽으로 줄인 조각 경로입니다."""
+        path = QPainterPath()
+        for radius, direction in ((self.outer - self.corner, 1), (self.inner + self.corner, -1)):
+            half = step / 2 - (self.corner + 2) / radius
+            for j in range(41):
+                point_angle = angle + direction * (-half + 2 * half * j / 40)
+                point = QPointF(self.center + radius * math.cos(point_angle), self.center + radius * math.sin(point_angle))
+                path.lineTo(point) if path.elementCount() else path.moveTo(point)
+        path.closeSubpath()
+        return path
 
     @staticmethod
-    def _text(painter, text, x, y, size, color, bold=False):
-        painter.setPen(QColor(color))
+    def _text(painter, text, x, y, size, color, bold=False, width=112, height=32):
+        painter.setPen(QColor(COLORS[color]))
         font = QFont(painter.font())
         font.setPixelSize(size)
         font.setWeight(QFont.Weight.DemiBold if bold else QFont.Weight.Normal)
         painter.setFont(font)
-        painter.drawText(QRectF(x - 92, y - 15, 184, 30), Qt.AlignmentFlag.AlignCenter, text)
+        painter.drawText(QRectF(x - width / 2, y - height / 2, width, height),
+                         Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, text)

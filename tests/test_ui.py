@@ -1,5 +1,4 @@
 import math
-from pathlib import Path
 import time
 import pytest
 
@@ -8,8 +7,9 @@ from PySide6.QtGui import QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import QDialog, QMessageBox, QPlainTextEdit, QScrollArea
 
 from citrus_drop.app import Controller
+from citrus_drop.jobs import BatchResult
 from citrus_drop.models import available_operations
-from citrus_drop.native import GestureState, InputState, WindowsInput
+from citrus_drop.native import GestureState, InputState
 from citrus_drop.storage import Settings
 from citrus_drop.ui import MainWindow, WheelWindow, DropArea
 
@@ -151,6 +151,25 @@ def test_quit_button_confirms_cancellation_before_exiting_busy_app(qt_app, tmp_p
         controller.window.quit_button.click()
         assert controller.cancel.is_set() and controller.exit_after_job
         assert not shutdowns  # 실행 중인 작업이 끝나기 전에 종료하지 않습니다.
+    finally:
+        controller.dispose()
+
+
+def test_quit_exits_when_job_finishes_while_confirmation_is_open(qt_app, tmp_path, monkeypatch):
+    controller = Controller(qt_app, Settings(tmp_path / "settings"), show=False, tray=False)
+    shutdowns = []
+    monkeypatch.setattr(controller, "shutdown", lambda: shutdowns.append(True))
+
+    def finish_job_then_confirm(*args):
+        controller.pending_result = BatchResult(succeeded=1)
+        controller.thread_stopped()
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", finish_job_then_confirm)
+    controller.busy = True
+    try:
+        controller.request_quit()
+        assert shutdowns == [True]
     finally:
         controller.dispose()
 

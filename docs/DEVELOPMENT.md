@@ -54,6 +54,7 @@ Pretendard v1.3.9 원본은 **SIL Open Font License 1.1**로 배포되며 앱에
 | --- | --- |
 | `main.py` | 실행 진입점 |
 | `citrus_drop/ui.py` | 한국어 기본 창, 원형 메뉴, 드롭 |
+| `citrus_drop/theme.py` | 색·글자 크기 토큰, 공통 스타일 |
 | `citrus_drop/app.py` | 트레이, 작업 스레드, 시작·종료 |
 | `citrus_drop/native.py` | 윈도우 입력 상태, Shift 제스처 |
 | `citrus_drop/models.py` | 지원 형식과 메뉴 규칙 |

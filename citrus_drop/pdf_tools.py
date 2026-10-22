@@ -4,7 +4,6 @@ from datetime import datetime
 from pathlib import Path
 import threading
 
-from PIL import Image
 import pypdfium2 as pdfium
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.utils import ImageReader
