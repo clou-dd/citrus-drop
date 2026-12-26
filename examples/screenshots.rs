@@ -10,6 +10,7 @@ use citrus_drop::app::ui::{Editor, Logic, Palette, State};
 use citrus_drop::models::available_operations;
 use citrus_drop::storage::Settings;
 use citrus_drop::wheel::{CENTER, Wheel};
+mod support;
 use slint::language::ColorScheme;
 use slint::{ComponentHandle, PhysicalSize, Timer};
 
@@ -32,28 +33,6 @@ fn wheel(files: Vec<PathBuf>) {
     let mut wheel = Wheel { files, operations, entered: true, hover: None };
     wheel.point_at(CENTER + 121.0 * angle.cos(), CENTER + 121.0 * angle.sin());
     wheel.render(2.0).save_png(output("radial-menu.png")).expect("save");
-}
-
-/// 바다 위로 해가 지는 예시 이미지.
-fn landscape() -> image::RgbImage {
-    const SIZE: (u32, u32) = (1600, 1000);
-    let mix = |from: [f32; 3], to: [f32; 3], amount: f32| {
-        [0, 1, 2].map(|channel| from[channel] + (to[channel] - from[channel]) * amount.clamp(0.0, 1.0))
-    };
-    image::RgbImage::from_fn(SIZE.0, SIZE.1, |x, y| {
-        let (x, y) = (x as f32, y as f32);
-        let sun = 150.0 - (x - 1040.0).hypot(y - 520.0);
-        let color = if y < 640.0 {
-            let sky = mix([52.0, 78.0, 140.0], [255.0, 178.0, 120.0], y / 640.0);
-            mix(sky, [255.0, 236.0, 190.0], sun + 0.5)
-        } else {
-            let sea = mix([190.0, 120.0, 110.0], [24.0, 48.0, 92.0], (y - 640.0) / 300.0);
-            let glitter = 1.0 - (x - 1040.0).abs() / (110.0 + (y * 0.21).sin() * 60.0);
-            mix(sea, [255.0, 214.0, 160.0], glitter * 0.7)
-        };
-        let shore = 860.0 + (x / 260.0).sin() * 34.0 - x * 0.05;
-        image::Rgb(mix(color, [15.0, 26.0, 48.0], y - shore).map(|value| value as u8))
-    })
 }
 
 /// 화면이 갱신될 시간을 두고 다음 단계로 넘어갑니다.
@@ -79,7 +58,7 @@ fn main() {
         .iter()
         .map(|name| {
             let path = folder.path().join(name);
-            landscape().save(&path).expect("sample");
+            support::landscape(0).save(&path).expect("sample");
             path
         })
         .collect();

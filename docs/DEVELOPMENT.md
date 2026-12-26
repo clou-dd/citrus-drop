@@ -48,7 +48,7 @@ cargo run -- --smoke-test
 
 `tests/window.rs`는 실제 화면 컴포넌트를 화면 없는 테스트 백엔드에서 조작합니다. FFmpeg가 `PATH`에 없으면 실제 음성 변환 검사만 건너뜁니다. `--smoke-test`는 창·파일 드롭·PDF 변환·원형 메뉴를 확인하고 종료합니다.
 
-README의 화면은 `cargo run --example screenshots`로 다시 만듭니다. 검증 결과와 남은 실기기 항목은 [VALIDATION.md](../VALIDATION.md)에 기록합니다.
+README의 화면은 `cargo run --example screenshots`, 안내 영상은 `SLINT_SCALE_FACTOR=1.25 cargo run --example demo`로 다시 만듭니다. 검증 결과와 남은 실기기 항목은 [VALIDATION.md](../VALIDATION.md)에 기록합니다.
 
 ## 로고
 

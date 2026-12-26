@@ -16,6 +16,8 @@ Windows 10/11 64비트에서 다운로드한 `CitrusDrop.exe`를 실행하세요
 2. 끄는 도중 **Shift를 한 번** 누릅니다.
 3. 감귤 모양 메뉴에서 원하는 형식 위에 놓습니다.
 
+<a href="docs/demo/citrus-drop-guide.mp4"><img src="docs/demo/citrus-drop-guide.gif" alt="파일을 끌다가 Shift를 눌러 PDF로 만들고, 기본 창에서 이미지 세 개를 JPG로 바꾸는 사용 안내 영상" width="720"></a>
+
 <img src="docs/screenshots/radial-menu.png" alt="드래그 중 Shift로 표시하는 감귤 모양 원형 메뉴" width="380">
 
 원본은 유지하고 같은 폴더에 결과를 저장합니다. 저장 위치와 이미지 품질, PDF 해상도는 `설정`에서 바꿀 수 있습니다. 기본 창에도 같은 메뉴가 있어, 파일을 놓고 조각에서 형식을 고른 뒤 가운데를 눌러 변환할 수도 있습니다. 화면은 Windows의 밝은·어두운 설정을 따릅니다.
@@ -23,8 +25,6 @@ Windows 10/11 64비트에서 다운로드한 `CitrusDrop.exe`를 실행하세요
 <img src="docs/screenshots/main-window.png" alt="왼쪽에 파일 목록, 오른쪽에 형식을 고르는 감귤 메뉴가 있는 기본 창" width="640">
 
 <img src="docs/screenshots/dark-window.png" alt="변환을 마치고 결과를 보여주는 어두운 화면" width="640">
-
-[사용 안내 영상 보기](docs/demo/citrus-drop-guide.mp4) (v0.3.3 화면)
 
 ## 이미지 편집
 
