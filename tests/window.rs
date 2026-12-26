@@ -105,6 +105,28 @@ fn window_behaviour() {
     let entry = history.row_data(0).unwrap();
     assert!(entry.failed && entry.message.contains("이미지를 읽을 수 없습니다"));
 
+    // 설정은 바로 저장하고 안내와 결과 위치에 반영합니다.
+    press(&controller, "JPG");
+    assert!(state.get_operation_hint().contains("품질 90") && state.get_operation_hint().contains("원본과 같은 폴더"));
+    press(&controller, "설정");
+    press(&controller, "작은 용량 60");
+    press(&controller, "300 DPI");
+    let results = folder.path().join("결과");
+    std::fs::create_dir(&results).unwrap();
+    controller.change_options(|options| options.folder = Some(results.clone()));
+    assert!(state.get_operation_hint().contains("품질 60") && state.get_operation_hint().contains("결과"));
+    let saved = Settings::load(folder.path().join("settings")).options();
+    assert_eq!((saved.quality, saved.dpi, saved.folder), (60, 300, Some(results.clone())));
+    press(&controller, "닫기");
+    controller.execute(files.clone(), "jpg");
+    wait_idle(&controller);
+    assert_eq!(std::fs::read_dir(&results).unwrap().count(), 2);
+    press(&controller, "설정");
+    press(&controller, "원본 폴더에 저장");
+    assert!(state.get_output_folder().is_empty());
+    press(&controller, "닫기");
+    assert!(!state.get_settings_open());
+
     // 앱 정보에는 버전과 고지가 있습니다.
     press(&controller, "앱 정보");
     assert!(find(&controller, &format!("Citrus Drop {}", citrus_drop::VERSION)).is_some());

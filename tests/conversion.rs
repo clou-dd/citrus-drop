@@ -9,11 +9,16 @@ use citrus_drop::convert::{convert_image, convert_media, create_archive, load_im
 use citrus_drop::error::Error;
 use citrus_drop::jobs::{BatchResult, Event, run_batch};
 use citrus_drop::models::{available_operations, normalize_files};
+use citrus_drop::options::Options;
 use citrus_drop::pdf::{convert_pdf, images_to_pdf};
 use image::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 static RUN: AtomicBool = AtomicBool::new(false);
+
+fn options() -> Options {
+    Options::default()
+}
 
 fn quiet(_: usize, _: usize) {}
 
@@ -53,7 +58,7 @@ fn every_image_format_keeps_the_original_and_size() {
     let source = sample(folder.path());
     let original = fs::read(&source).unwrap();
     for target in ["png", "jpg", "bmp", "tiff", "gif", "webp"] {
-        let output = convert_image(&source, target, &RUN).unwrap();
+        let output = convert_image(&source, target, &options(), &RUN).unwrap();
         assert_eq!(output.file_name().unwrap().to_str().unwrap(), format!("한글 공백 & $ 이미지_converted.{target}"));
         let image = load_image(&output).unwrap();
         assert_eq!(image.dimensions(), (80, 40), "{target}");
@@ -72,9 +77,9 @@ fn every_image_format_keeps_the_original_and_size() {
 fn existing_results_are_numbered_not_replaced() {
     let folder = folder();
     let source = sample(folder.path());
-    let first = convert_image(&source, "png", &RUN).unwrap();
+    let first = convert_image(&source, "png", &options(), &RUN).unwrap();
     fs::write(&first, "keep").unwrap();
-    let second = convert_image(&source, "png", &RUN).unwrap();
+    let second = convert_image(&source, "png", &options(), &RUN).unwrap();
     assert!(second.to_string_lossy().ends_with("_converted_2.png"));
     assert_eq!(fs::read(&first).unwrap(), b"keep");
 }
@@ -82,7 +87,7 @@ fn existing_results_are_numbered_not_replaced() {
 #[test]
 fn orientation_is_applied_and_metadata_is_dropped() {
     let folder = folder();
-    let output = convert_image(&fixture(folder.path(), "oriented.jpg"), "jpg", &RUN).unwrap();
+    let output = convert_image(&fixture(folder.path(), "oriented.jpg"), "jpg", &options(), &RUN).unwrap();
     assert_eq!(load_image(&output).unwrap().dimensions(), (3, 2));
     let content = fs::read(&output).unwrap();
     assert!(!content.windows(14).any(|part| part == b"private author"));
@@ -113,7 +118,7 @@ fn unreadable_image_explains_itself_and_leaves_nothing() {
     let folder = folder();
     let source = folder.path().join("broken.png");
     fs::write(&source, "not an image").unwrap();
-    let error = convert_image(&source, "jpg", &RUN).unwrap_err().to_string();
+    let error = convert_image(&source, "jpg", &options(), &RUN).unwrap_err().to_string();
     assert!(error.contains("이미지를 읽을 수 없습니다"), "{error}");
     assert_eq!(names(folder.path()), ["broken.png"]);
 }
@@ -130,7 +135,7 @@ fn archive_renames_duplicates_and_keeps_content() {
             path
         })
         .collect();
-    let output = create_archive(&files, &RUN).unwrap();
+    let output = create_archive(&files, &options(), &RUN).unwrap();
     let mut archive = zip::ZipArchive::new(fs::File::open(output).unwrap()).unwrap();
     let contents: Vec<_> = (0..archive.len())
         .map(|index| {
@@ -149,7 +154,7 @@ fn batch_continues_after_a_failure_and_stops_when_cancelled() {
     let broken = folder.path().join("broken.png");
     fs::write(&broken, "not an image").unwrap();
     let entries = RefCell::new(Vec::new());
-    let result = run_batch(&[broken, source.clone()], "png", None, &RUN, &|event| {
+    let result = run_batch(&[broken, source.clone()], "png", &options(), None, &RUN, &|event| {
         if let Event::Entry { failed, .. } = event {
             entries.borrow_mut().push(failed);
         }
@@ -160,7 +165,7 @@ fn batch_continues_after_a_failure_and_stops_when_cancelled() {
     let cancel = AtomicBool::new(false);
     let other = folder.path().join("other.png");
     fs::copy(&source, &other).unwrap();
-    let result = run_batch(&[source, other], "bmp", None, &cancel, &|event| {
+    let result = run_batch(&[source, other], "bmp", &options(), None, &cancel, &|event| {
         if matches!(event, Event::Entry { .. }) {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -174,7 +179,7 @@ fn unsupported_combination_is_rejected() {
     let folder = folder();
     let source = sample(folder.path());
     for operation in ["pdf_png", "mp4", "path", "unknown"] {
-        assert_eq!(run_batch(std::slice::from_ref(&source), operation, None, &RUN, &|_| {}).failed, 1);
+        assert_eq!(run_batch(std::slice::from_ref(&source), operation, &options(), None, &RUN, &|_| {}).failed, 1);
     }
 }
 
@@ -201,8 +206,8 @@ fn image_pdf_keeps_order_orientation_and_color() {
     let landscape = sample(folder.path());
     let portrait = folder.path().join("portrait.png");
     RgbaImage::from_pixel(40, 80, Rgba([0, 0, 255, 255])).save(&portrait).unwrap();
-    let document = images_to_pdf(&[landscape, portrait], &RUN, &quiet).unwrap();
-    let pages = convert_pdf(&document, "pdf_png", &RUN, &quiet).unwrap();
+    let document = images_to_pdf(&[landscape, portrait], &options(), &RUN, &quiet).unwrap();
+    let pages = convert_pdf(&document, "pdf_png", &options(), &RUN, &quiet).unwrap();
     assert_eq!(names(&pages), ["page-1.png", "page-2.png"]);
     let first = load_image(&pages.join("page-1.png")).unwrap();
     let second = load_image(&pages.join("page-2.png")).unwrap();
@@ -222,8 +227,8 @@ fn pdf_pages_become_jpg_in_a_new_folder_each_time() {
     let folder = folder();
     let source = fixture(folder.path(), "text.pdf");
     let original = fs::read(&source).unwrap();
-    let first = convert_pdf(&source, "pdf_jpg", &RUN, &quiet).unwrap();
-    let second = convert_pdf(&source, "pdf_jpg", &RUN, &quiet).unwrap();
+    let first = convert_pdf(&source, "pdf_jpg", &options(), &RUN, &quiet).unwrap();
+    let second = convert_pdf(&source, "pdf_jpg", &options(), &RUN, &quiet).unwrap();
     assert_eq!(
         (first.file_name().unwrap(), second.file_name().unwrap()),
         ("text_jpg_pages".as_ref(), "text_jpg_pages_2".as_ref())
@@ -235,14 +240,14 @@ fn pdf_pages_become_jpg_in_a_new_folder_each_time() {
 #[test]
 fn text_is_extracted_and_scans_are_reported_as_empty() {
     let folder = folder();
-    let output = convert_pdf(&fixture(folder.path(), "text.pdf"), "pdf_txt", &RUN, &quiet).unwrap();
+    let output = convert_pdf(&fixture(folder.path(), "text.pdf"), "pdf_txt", &options(), &RUN, &quiet).unwrap();
     let text = fs::read_to_string(output).unwrap();
     assert!(text.contains("시트러스 PDF 한글 추출") && text.contains("Citrus page 3"), "{text}");
     assert_eq!(text.matches("\n\u{c}\n").count(), 2);
 
-    let scan = images_to_pdf(&[sample(folder.path())], &RUN, &quiet).unwrap();
+    let scan = images_to_pdf(&[sample(folder.path())], &options(), &RUN, &quiet).unwrap();
     let message = RefCell::new(String::new());
-    let result = run_batch(&[scan], "pdf_txt", None, &RUN, &|event| {
+    let result = run_batch(&[scan], "pdf_txt", &options(), None, &RUN, &|event| {
         if let Event::Entry { message: text, .. } = event {
             *message.borrow_mut() = text;
         }
@@ -257,8 +262,8 @@ fn broken_and_encrypted_pdfs_explain_themselves_and_leave_nothing() {
     let encrypted = fixture(folder.path(), "encrypted.pdf");
     let broken = folder.path().join("broken.pdf");
     fs::write(&broken, "not a PDF").unwrap();
-    assert!(convert_pdf(&encrypted, "pdf_png", &RUN, &quiet).unwrap_err().to_string().contains("암호"));
-    assert!(convert_pdf(&broken, "pdf_png", &RUN, &quiet).unwrap_err().to_string().contains("손상"));
+    assert!(convert_pdf(&encrypted, "pdf_png", &options(), &RUN, &quiet).unwrap_err().to_string().contains("암호"));
+    assert!(convert_pdf(&broken, "pdf_png", &options(), &RUN, &quiet).unwrap_err().to_string().contains("손상"));
     assert_eq!(names(folder.path()), ["broken.pdf", "encrypted.pdf"]);
 }
 
@@ -270,10 +275,10 @@ fn cancelling_a_pdf_rolls_back() {
     let before = names(folder.path());
     let cancel = AtomicBool::new(false);
     let stop_at_second = |index: usize, _: usize| cancel.store(index == 2, Ordering::Relaxed);
-    assert!(matches!(convert_pdf(&source, "pdf_png", &cancel, &stop_at_second), Err(Error::Cancelled)));
+    assert!(matches!(convert_pdf(&source, "pdf_png", &options(), &cancel, &stop_at_second), Err(Error::Cancelled)));
     cancel.store(false, Ordering::Relaxed);
     let files = [image.clone(), image];
-    assert!(matches!(images_to_pdf(&files, &cancel, &stop_at_second), Err(Error::Cancelled)));
+    assert!(matches!(images_to_pdf(&files, &options(), &cancel, &stop_at_second), Err(Error::Cancelled)));
     assert_eq!(names(folder.path()), before);
 }
 
@@ -283,7 +288,7 @@ fn pdf_work_is_safe_from_several_threads() {
     let source = fixture(folder.path(), "text.pdf");
     let mut outputs: Vec<_> = std::thread::scope(|scope| {
         let workers: Vec<_> =
-            (0..4).map(|_| scope.spawn(|| convert_pdf(&source, "pdf_txt", &RUN, &quiet).unwrap())).collect();
+            (0..4).map(|_| scope.spawn(|| convert_pdf(&source, "pdf_txt", &options(), &RUN, &quiet).unwrap())).collect();
         workers.into_iter().map(|worker| worker.join().unwrap()).collect()
     });
     outputs.sort();
@@ -338,10 +343,52 @@ fn media_conversion_with_real_ffmpeg() {
         b"RIFF\x64\x06\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x40\x06\0\0".to_vec();
     content.resize(44 + 1600, 0);
     fs::write(&source, &content).unwrap();
-    let output = convert_media(&source, "flac", Some(&ffmpeg), &RUN).unwrap();
+    let output = convert_media(&source, "flac", Some(&ffmpeg), &options(), &RUN).unwrap();
     assert!(fs::read(output).unwrap().starts_with(b"fLaC"));
     assert_eq!(fs::read(&source).unwrap(), content);
     let calls = Cell::new(0);
-    assert_eq!(run_batch(&[source], "mp3", None, &RUN, &|_| calls.set(calls.get() + 1)).failed, 1);
+    assert_eq!(run_batch(&[source], "mp3", &options(), None, &RUN, &|_| calls.set(calls.get() + 1)).failed, 1);
     assert_eq!(calls.get(), 1);
+}
+
+#[test]
+fn quality_changes_the_size_and_results_go_to_the_chosen_folder() {
+    let folder = folder();
+    let target = folder.path().join("결과");
+    fs::create_dir(&target).unwrap();
+    let source = folder.path().join("noise.png");
+    RgbaImage::from_fn(160, 160, |x, y| Rgba([(x * y) as u8, (x * 7 + y * 13) as u8, (x ^ y) as u8, 255]))
+        .save(&source)
+        .unwrap();
+    let with = |quality| Options { quality, folder: Some(target.clone()), ..options() };
+    for format in ["jpg", "webp"] {
+        let sizes = [30, 95].map(|quality| {
+            let output = convert_image(&source, format, &with(quality), &RUN).unwrap();
+            assert_eq!(output.parent(), Some(target.as_path()));
+            fs::metadata(output).unwrap().len()
+        });
+        assert!(sizes[0] * 2 < sizes[1], "{format}: {sizes:?}");
+    }
+    create_archive(std::slice::from_ref(&source), &with(90), &RUN).unwrap();
+    images_to_pdf(std::slice::from_ref(&source), &with(90), &RUN, &quiet).unwrap();
+    assert_eq!(names(&target).len(), 6);
+    assert_eq!(names(folder.path()), ["noise.png", "결과"]);
+
+    // 지정한 폴더가 사라지면 다른 곳에 저장하지 않고 알립니다.
+    fs::remove_dir_all(&target).unwrap();
+    let error = convert_image(&source, "png", &with(90), &RUN).unwrap_err();
+    assert!(error.to_string().contains("저장 폴더를 찾을 수 없습니다"));
+    assert_eq!(names(folder.path()), ["noise.png"]);
+}
+
+#[test]
+fn pdf_resolution_sets_the_page_size() {
+    let folder = folder();
+    let source = fixture(folder.path(), "text.pdf");
+    let widths = [72, 300].map(|dpi| {
+        let output = convert_pdf(&source, "pdf_png", &Options { dpi, ..options() }, &RUN, &quiet).unwrap();
+        let page = fs::read_dir(output).unwrap().next().unwrap().unwrap().path();
+        load_image(&page).unwrap().width()
+    });
+    assert!((f64::from(widths[1]) / f64::from(widths[0]) - 300.0 / 72.0).abs() < 0.02, "{widths:?}");
 }

@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
 
 use citrus_drop::app::Controller;
+use citrus_drop::options::Options;
 use citrus_drop::storage::{Settings, config_directory};
 use citrus_drop::{VERSION, convert, pdf, platform, resources, wheel::Wheel};
 use slint::ComponentHandle;
@@ -23,11 +24,11 @@ fn log_error(details: &str) -> String {
 /// 배포한 실행 파일 하나로 폰트·PDF 엔진·창·원형 메뉴가 준비되는지 확인합니다.
 fn check(controller: &Controller) -> AnyResult {
     let folder = tempfile::Builder::new().prefix("CitrusDropSmoke_").tempdir()?;
-    let cancel = AtomicBool::new(false);
+    let (options, cancel) = (Options::default(), AtomicBool::new(false));
     let source = folder.path().join("검사 이미지.png");
     image::RgbImage::from_pixel(32, 24, image::Rgb([255, 165, 0])).save(&source)?;
-    let document = pdf::images_to_pdf(&[source], &cancel, &|_, _| {})?;
-    let pages = pdf::convert_pdf(&document, "pdf_png", &cancel, &|_, _| {})?;
+    let document = pdf::images_to_pdf(&[source], &options, &cancel, &|_, _| {})?;
+    let pages = pdf::convert_pdf(&document, "pdf_png", &options, &cancel, &|_, _| {})?;
     let page = convert::load_image(&pages.join("page-1.png"))?;
     if page.width() <= page.height() {
         return Err("PDF 페이지 방향이 올바르지 않습니다.".into());

@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicBool;
 use crate::convert::{convert_image, convert_media, create_archive};
 use crate::error::{Error, Result, check_cancel};
 use crate::models::{FileKind, available_operations, file_kind};
+use crate::options::Options;
 use crate::pdf::{convert_pdf, images_to_pdf};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -26,12 +27,13 @@ pub enum Event {
 pub fn run_batch(
     files: &[PathBuf],
     operation: &str,
+    options: &Options,
     ffmpeg: Option<&Path>,
     cancel: &AtomicBool,
     report: &dyn Fn(Event),
 ) -> BatchResult {
     let mut result = BatchResult::default();
-    let outcome = run(files, operation, ffmpeg, cancel, report, &mut result);
+    let outcome = run(files, operation, options, ffmpeg, cancel, report, &mut result);
     match outcome {
         Ok(()) => {}
         Err(Error::Cancelled) => result.cancelled = true,
@@ -46,6 +48,7 @@ pub fn run_batch(
 fn run(
     files: &[PathBuf],
     operation: &str,
+    options: &Options,
     ffmpeg: Option<&Path>,
     cancel: &AtomicBool,
     report: &dyn Fn(Event),
@@ -64,8 +67,8 @@ fn run(
     };
     check_cancel(cancel)?;
     match operation {
-        "zip" => completed(create_archive(files, cancel)?),
-        "pdf" => completed(images_to_pdf(files, cancel, &page_progress)?),
+        "zip" => completed(create_archive(files, options, cancel)?),
+        "pdf" => completed(images_to_pdf(files, options, cancel, &page_progress)?),
         _ => {
             let mut failures = 0;
             for (index, input) in files.iter().enumerate() {
@@ -73,9 +76,9 @@ fn run(
                 let output = check_cancel(cancel).and_then(|()| {
                     report(Event::Progress(format!("{} / {}  {name}", index + 1, files.len())));
                     match file_kind(input) {
-                        FileKind::Pdf => convert_pdf(input, operation, cancel, &page_progress),
-                        FileKind::Image => convert_image(input, operation, cancel),
-                        _ => convert_media(input, operation, ffmpeg, cancel),
+                        FileKind::Pdf => convert_pdf(input, operation, options, cancel, &page_progress),
+                        FileKind::Image => convert_image(input, operation, options, cancel),
+                        _ => convert_media(input, operation, ffmpeg, options, cancel),
                     }
                 });
                 match output {

@@ -5,6 +5,7 @@ pub mod error;
 pub mod gesture;
 pub mod jobs;
 pub mod models;
+pub mod options;
 pub mod pdf;
 pub mod platform;
 pub mod resources;

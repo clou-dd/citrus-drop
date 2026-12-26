@@ -4,9 +4,9 @@
 
 **파일을 끌고 Shift를 누르면, 원하는 형식으로 변환됩니다.**
 
-> **v0.4.0 · Pre-release**: 기능을 추가하고 다듬는 개발 중 버전입니다.
+> **v0.5.0 · Pre-release**: 기능을 추가하고 다듬는 개발 중 버전입니다.
 
-**[Windows EXE 다운로드](https://github.com/clou-dd/citrus-drop/releases/download/v0.4.0/CitrusDrop.exe)** · [릴리스 안내](https://github.com/clou-dd/citrus-drop/releases/tag/v0.4.0)
+**[Windows EXE 다운로드](https://github.com/clou-dd/citrus-drop/releases/download/v0.5.0/CitrusDrop.exe)** · [릴리스 안내](https://github.com/clou-dd/citrus-drop/releases/tag/v0.5.0)
 
 Windows 10/11 64비트에서 다운로드한 `CitrusDrop.exe`를 실행하세요. 파일은 서버에 업로드하지 않고 PC에서 처리합니다.
 
@@ -18,7 +18,7 @@ Windows 10/11 64비트에서 다운로드한 `CitrusDrop.exe`를 실행하세요
 
 <img src="docs/screenshots/radial-menu.png" alt="드래그 중 Shift로 표시하는 원형 선택 메뉴" width="380">
 
-원본은 유지하고 같은 폴더에 결과를 저장합니다. 기본 창에서 파일을 추가해 변환할 수도 있습니다.
+원본은 유지하고 같은 폴더에 결과를 저장합니다. 저장 위치와 이미지 품질, PDF 해상도는 `설정`에서 바꿀 수 있습니다. 기본 창에서 파일을 추가해 변환할 수도 있습니다.
 
 <img src="docs/screenshots/main-window.png" alt="파일 목록과 출력 형식을 고르는 기본 창" width="560">
 
@@ -39,7 +39,7 @@ Windows 10/11 64비트에서 다운로드한 `CitrusDrop.exe`를 실행하세요
 
 ## 앞으로 추가할 기능
 
-이미지 자르기·크기 변경·회전, 품질·저장 위치 설정, PDF 합치기·분할을 추가하고 있습니다.
+이미지 자르기·크기 변경·회전, PDF 합치기·분할을 추가하고 있습니다.
 
 [상세 사용 안내](docs/USAGE.md) · [변경 내역](docs/CHANGELOG.md) · [개발자 안내](docs/DEVELOPMENT.md) · [문제 제보](https://github.com/clou-dd/citrus-drop/issues)
 

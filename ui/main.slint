@@ -21,6 +21,12 @@ export global State {
     in-out property <bool> gesture-enabled;
     in property <bool> ffmpeg-ready;
     in property <bool> stays-in-tray;
+    in property <[Choice]> qualities;
+    in-out property <int> quality;
+    in property <[Choice]> resolutions;
+    in-out property <int> resolution;
+    in property <string> output-folder;
+    in-out property <bool> settings-open;
     in property <string> version;
     in property <string> notices;
     in-out property <bool> about-open;
@@ -33,6 +39,11 @@ export global Logic {
     callback move-file(int);
     callback run();
     callback cancel();
+    callback operation-changed();
+    callback pick-quality(int);
+    callback pick-resolution(int);
+    callback pick-folder();
+    callback reset-folder();
     callback pick-ffmpeg();
     callback open-licenses();
     callback close-window();
@@ -58,6 +69,12 @@ component Header inherits HorizontalLayout {
         font-weight: 700;
         vertical-alignment: center;
         horizontal-stretch: 1;
+    }
+    Button {
+        text: "설정";
+        kind: ButtonKind.quiet;
+        description: "이미지 품질, PDF 해상도와 저장 위치를 바꿉니다.";
+        clicked => { State.settings-open = true; }
     }
     Button {
         text: "앱 정보";
@@ -317,8 +334,8 @@ component Body inherits VerticalLayout {
         FileList { }
         Rectangle { height: 8px; }
         Section { text: "출력 형식"; }
-        ChipGroup { label: "출력 형식"; choices: State.operations; current <=> State.selected-operation; }
-        Label { text: State.selected-operation >= 0 && State.selected-operation < State.operations.length ? State.operations[State.selected-operation].description + ". " + State.operation-hint : ""; }
+        ChipGroup { label: "출력 형식"; choices: State.operations; current <=> State.selected-operation; selected => { Logic.operation-changed(); } }
+        Label { text: State.operation-hint; }
     }
 
     Rectangle { height: 8px; }
@@ -380,6 +397,33 @@ component AboutSheet inherits Sheet {
     init => { close.focus(); }
 }
 
+component SettingsSheet inherits Sheet {
+    title: "설정";
+    sheet-width: 560px;
+    closed => { State.settings-open = false; }
+    Label { text: "기본 창과 원형 메뉴에 함께 적용합니다."; }
+    Rectangle { height: 4px; }
+    Section { text: "JPG, WebP 품질"; }
+    ChipGroup { label: "JPG, WebP 품질"; choices: State.qualities; current <=> State.quality; selected(index) => { Logic.pick-quality(index); } }
+    Rectangle { height: 4px; }
+    Section { text: "PDF를 이미지로 바꿀 때 해상도"; }
+    ChipGroup { label: "PDF 해상도"; choices: State.resolutions; current <=> State.resolution; selected(index) => { Logic.pick-resolution(index); } }
+    Rectangle { height: 4px; }
+    Section { text: "저장 위치"; }
+    Label { text: State.output-folder == "" ? "원본과 같은 폴더에 저장합니다." : State.output-folder; }
+    HorizontalLayout {
+        alignment: start;
+        spacing: 8px;
+        Button { text: "폴더 선택"; clicked => { Logic.pick-folder(); } }
+        if State.output-folder != "" : Button { text: "원본 폴더에 저장"; clicked => { Logic.reset-folder(); } }
+    }
+    HorizontalLayout {
+        alignment: end;
+        close := Button { text: "닫기"; clicked => { State.settings-open = false; } }
+    }
+    init => { close.focus(); }
+}
+
 component QuitSheet inherits Sheet {
     title: "진행 중인 작업을 취소하고 종료할까요?";
     closed => { State.quit-open = false; }
@@ -421,5 +465,6 @@ export component MainWindow inherits Window {
         Footer { }
     }
     if State.about-open : AboutSheet { }
+    if State.settings-open : SettingsSheet { }
     if State.quit-open : QuitSheet { }
 }

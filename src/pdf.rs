@@ -12,12 +12,12 @@ use pdfium_render::prelude::{PdfDocument, PdfRenderConfig, Pdfium, PdfiumError, 
 
 use crate::convert::{MAX_PIXELS, load_image, on_white, timestamp, write_jpeg};
 use crate::error::{Error, Result, check_cancel};
+use crate::options::Options;
 use crate::resources;
-use crate::storage::{parent_folder, publish_directory, publish_file, stem, temporary_output};
+use crate::storage::{publish_directory, publish_file, stem, temporary_output};
 
 const A4: (f32, f32) = (595.276, 841.89);
 const MARGIN: f32 = 24.0;
-const DPI: u16 = 150;
 
 pub type Progress<'a> = &'a dyn Fn(usize, usize);
 
@@ -54,10 +54,10 @@ fn add_page(document: &mut Pdf, tree: Ref, page: Ref, image: &RgbImage) -> Resul
     Ok(())
 }
 
-pub fn images_to_pdf(files: &[PathBuf], cancel: &AtomicBool, progress: Progress) -> Result<PathBuf> {
+pub fn images_to_pdf(files: &[PathBuf], options: &Options, cancel: &AtomicBool, progress: Progress) -> Result<PathBuf> {
     let first = files.first().ok_or_else(|| Error::new("PDF에 넣을 이미지가 없습니다."))?;
     check_cancel(cancel)?;
-    let folder = parent_folder(first);
+    let folder = options.output_folder(first)?;
     let temporary = temporary_output(folder)?;
     let output = temporary.path().join("output.pdf");
 
@@ -113,12 +113,12 @@ fn open_document<'a>(library: &'a Pdfium, input: &Path) -> Result<PdfDocument<'a
 }
 
 /// PNG에 해상도(pHYs)를 기록합니다. image 크레이트의 PNG 인코더에는 이 설정이 없습니다.
-fn write_png(image: &RgbImage, mut output: impl Write) -> Result<()> {
+fn write_png(image: &RgbImage, dpi: u16, mut output: impl Write) -> Result<()> {
     const AFTER_HEADER: usize = 33; // 서명 8바이트 + IHDR 25바이트
     let mut content = std::io::Cursor::new(Vec::new());
     image.write_to(&mut content, ImageFormat::Png).map_err(|error| Error::new(error.to_string()))?;
     let content = content.into_inner();
-    let per_meter = (f64::from(DPI) / 0.0254).round() as u32;
+    let per_meter = (f64::from(dpi) / 0.0254).round() as u32;
     let mut chunk = b"pHYs".to_vec();
     chunk.extend(per_meter.to_be_bytes());
     chunk.extend(per_meter.to_be_bytes());
@@ -133,7 +133,13 @@ fn write_png(image: &RgbImage, mut output: impl Write) -> Result<()> {
     Ok(())
 }
 
-pub fn convert_pdf(input: &Path, target: &str, cancel: &AtomicBool, progress: Progress) -> Result<PathBuf> {
+pub fn convert_pdf(
+    input: &Path,
+    target: &str,
+    options: &Options,
+    cancel: &AtomicBool,
+    progress: Progress,
+) -> Result<PathBuf> {
     let extension = match target {
         "pdf_png" => "png",
         "pdf_jpg" => "jpg",
@@ -141,7 +147,7 @@ pub fn convert_pdf(input: &Path, target: &str, cancel: &AtomicBool, progress: Pr
         _ => return Err(Error::new("지원하지 않는 PDF 출력 형식입니다.")),
     };
     check_cancel(cancel)?;
-    let folder = parent_folder(input);
+    let folder = options.output_folder(input)?;
     let temporary = temporary_output(folder)?;
     let prepared = temporary.path().join("pages");
     let text_output = temporary.path().join("output.txt");
@@ -162,10 +168,12 @@ pub fn convert_pdf(input: &Path, target: &str, cancel: &AtomicBool, progress: Pr
                 texts.push(page.text().map_err(page_error)?.all().replace("\r\n", "\n").replace('\r', "\n"));
                 continue;
             }
-            let scale = f32::from(DPI) / 72.0;
+            let scale = f32::from(options.dpi) / 72.0;
             let (width, height) = ((page.width().value * scale).ceil(), (page.height().value * scale).ceil());
             if !(width >= 1.0 && height >= 1.0 && f64::from(width) * f64::from(height) <= MAX_PIXELS as f64) {
-                return Err(Error::new("PDF 페이지가 너무 크거나 페이지 크기가 올바르지 않습니다."));
+                return Err(Error::new(
+                    "PDF 페이지가 너무 크거나 페이지 크기가 올바르지 않습니다. 설정에서 더 낮은 해상도를 선택해 보세요.",
+                ));
             }
             let config = PdfRenderConfig::new().set_fixed_size(width as i32, height as i32);
             let bitmap = page.render_with_config(&config).map_err(page_error)?;
@@ -176,9 +184,10 @@ pub fn convert_pdf(input: &Path, target: &str, cancel: &AtomicBool, progress: Pr
             let mut output =
                 BufWriter::new(File::create(prepared.join(format!("page-{:0digits$}.{extension}", index + 1)))?);
             if extension == "jpg" {
-                write_jpeg(&image, &mut output, Some(DPI)).map_err(|error| Error::new(error.to_string()))?;
+                write_jpeg(&image, &mut output, options.quality, Some(options.dpi))
+                    .map_err(|error| Error::new(error.to_string()))?;
             } else {
-                write_png(&image, &mut output)?;
+                write_png(&image, options.dpi, &mut output)?;
             }
             output.flush()?;
         }

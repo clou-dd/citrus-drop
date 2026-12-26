@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 use tempfile::TempDir;
 
 use crate::error::{Error, Result};
+use crate::options::Options;
 
 const MAX_NAMES: u32 = 10_000;
 
@@ -146,8 +147,35 @@ impl Settings {
         if !executable.is_file() {
             return Err(Error::new("FFmpeg 실행 파일을 찾을 수 없습니다."));
         }
+        self.save([("ffmpeg", executable.to_string_lossy().into())])
+    }
+
+    pub fn options(&self) -> Options {
+        let default = Options::default();
+        let number = |key| self.data.get(key).and_then(Value::as_u64);
+        Options {
+            quality: number("quality")
+                .filter(|value| (1..=100).contains(value))
+                .map_or(default.quality, |value| value as u8),
+            dpi: number("pdf_dpi").filter(|value| (36..=600).contains(value)).map_or(default.dpi, |value| value as u16),
+            folder: self
+                .data
+                .get("output_folder")
+                .and_then(Value::as_str)
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from),
+        }
+    }
+
+    pub fn save_options(&mut self, options: &Options) -> Result<()> {
+        let folder = options.folder.as_ref().map(|folder| folder.to_string_lossy().into_owned());
+        self.save([("quality", options.quality.into()), ("pdf_dpi", options.dpi.into()), ("output_folder", folder.into())])
+    }
+
+    /// 알지 못하는 항목은 그대로 두고, 저장에 성공했을 때만 메모리의 값을 바꿉니다.
+    fn save<const N: usize>(&mut self, entries: [(&str, Value); N]) -> Result<()> {
         let mut data = self.data.clone();
-        data.insert("ffmpeg".into(), executable.to_string_lossy().into());
+        data.extend(entries.map(|(key, value)| (key.to_owned(), value)));
         let text = serde_json::to_vec_pretty(&data).map_err(|error| Error::new(error.to_string()))?;
         write_atomic(&self.directory.join("settings.json"), &text)?;
         self.data = data;
@@ -197,6 +225,21 @@ mod tests {
         fs::remove_file(folder.path().join("ffmpeg-path.txt")).unwrap();
         assert_eq!(Settings::load(folder.path().into()).ffmpeg(), Some(executable));
         assert!(fs::read_dir(folder.path()).unwrap().all(|entry| entry.unwrap().path().extension() != Some("tmp".as_ref())));
+    }
+
+    #[test]
+    fn options_are_saved_with_other_settings_and_bad_values_ignored() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.json");
+        fs::write(&path, r#"{"later": 1, "quality": 0, "pdf_dpi": "x"}"#).unwrap();
+        let mut settings = Settings::load(folder.path().into());
+        assert_eq!(settings.options(), Options::default());
+        let options = Options { quality: 60, dpi: 300, folder: Some(folder.path().into()) };
+        settings.save_options(&options).unwrap();
+        assert_eq!(Settings::load(folder.path().into()).options(), options);
+        assert!(fs::read_to_string(&path).unwrap().contains("\"later\": 1"));
+        settings.save_options(&Options::default()).unwrap();
+        assert_eq!(Settings::load(folder.path().into()).options().folder, None);
     }
 
     #[test]

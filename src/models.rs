@@ -24,16 +24,16 @@ const fn operation(id: &'static str, label: &'static str, description: &'static 
 
 const IMAGE: &[Operation] = &[
     operation("png", "PNG", "투명 배경 유지"),
-    operation("jpg", "JPG", "품질 90, 흰 배경"),
+    operation("jpg", "JPG", "흰 배경"),
     operation("bmp", "BMP", "흰 배경"),
     operation("tiff", "TIFF", "정지 이미지"),
     operation("gif", "GIF", "첫 프레임, 색상 축소"),
-    operation("webp", "WebP", "품질 90"),
+    operation("webp", "WebP", "투명 배경 유지"),
     operation("pdf", "PDF 만들기", "목록 순서대로 하나의 PDF"),
 ];
 const PDF: &[Operation] = &[
-    operation("pdf_png", "PNG", "모든 페이지, 150 DPI"),
-    operation("pdf_jpg", "JPG", "모든 페이지, 150 DPI"),
+    operation("pdf_png", "PNG", "모든 페이지를 이미지로"),
+    operation("pdf_jpg", "JPG", "모든 페이지를 이미지로"),
     operation("pdf_txt", "TXT", "문자 추출, OCR 제외"),
 ];
 const VIDEO: &[Operation] = &[operation("mp4", "MP4", "H.264 / AAC"), operation("webm", "WebM", "VP9 / Opus")];

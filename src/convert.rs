@@ -12,10 +12,10 @@ use image::codecs::{gif::GifEncoder, jpeg::JpegEncoder};
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits, RgbImage, RgbaImage};
 
 use crate::error::{Error, Result, check_cancel};
-use crate::storage::{parent_folder, publish_file, stem, temporary_output};
+use crate::options::Options;
+use crate::storage::{publish_file, stem, temporary_output};
 
 pub const MAX_PIXELS: u64 = 100_000_000;
-const QUALITY: u8 = 90;
 
 pub fn timestamp() -> String {
     chrono::Local::now().format("%Y%m%d_%H%M%S").to_string()
@@ -53,8 +53,8 @@ pub fn on_white(image: &RgbaImage) -> RgbImage {
     result
 }
 
-pub fn write_jpeg(image: &RgbImage, output: impl Write, dpi: Option<u16>) -> image::ImageResult<()> {
-    let mut encoder = JpegEncoder::new_with_quality(output, QUALITY);
+pub fn write_jpeg(image: &RgbImage, output: impl Write, quality: u8, dpi: Option<u16>) -> image::ImageResult<()> {
+    let mut encoder = JpegEncoder::new_with_quality(output, quality);
     if let Some(dpi) = dpi {
         encoder.set_pixel_density(image::codecs::jpeg::PixelDensity::dpi(dpi));
     }
@@ -70,7 +70,7 @@ fn write_tiff(image: &RgbaImage, output: impl Write + Seek) -> std::result::Resu
     )
 }
 
-fn encode_image(image: &RgbaImage, target: &str, output: File) -> Result<()> {
+fn encode_image(image: &RgbaImage, target: &str, quality: u8, output: File) -> Result<()> {
     let failed = |detail: String| {
         Error::new(format!("이 크기나 내용은 {} 형식으로 저장할 수 없습니다. ({detail})", target.to_uppercase()))
     };
@@ -80,13 +80,13 @@ fn encode_image(image: &RgbaImage, target: &str, output: File) -> Result<()> {
         "bmp" => {
             on_white(image).write_to(&mut writer, image::ImageFormat::Bmp).map_err(|error| failed(error.to_string()))?
         }
-        "jpg" => write_jpeg(&on_white(image), &mut writer, None).map_err(|error| failed(error.to_string()))?,
+        "jpg" => write_jpeg(&on_white(image), &mut writer, quality, None).map_err(|error| failed(error.to_string()))?,
         "gif" => GifEncoder::new_with_speed(&mut writer, 10)
             .encode(image, image.width(), image.height(), image::ExtendedColorType::Rgba8)
             .map_err(|error| failed(error.to_string()))?,
         "tiff" => write_tiff(image, &mut writer).map_err(|error| failed(error.to_string()))?,
         "webp" => {
-            let encoder = webp_lossy::Encoder::new(webp_lossy::Config::new(f32::from(QUALITY)));
+            let encoder = webp_lossy::Encoder::new(webp_lossy::Config::new(f32::from(quality)));
             let content =
                 encoder.encode_rgba(image.width(), image.height(), image).map_err(|error| failed(error.to_string()))?;
             writer.write_all(&content)?;
@@ -97,14 +97,14 @@ fn encode_image(image: &RgbaImage, target: &str, output: File) -> Result<()> {
     Ok(())
 }
 
-pub fn convert_image(input: &Path, target: &str, cancel: &AtomicBool) -> Result<PathBuf> {
+pub fn convert_image(input: &Path, target: &str, options: &Options, cancel: &AtomicBool) -> Result<PathBuf> {
     check_cancel(cancel)?;
-    let folder = parent_folder(input);
+    let folder = options.output_folder(input)?;
     let temporary = temporary_output(folder)?;
     let output = temporary.path().join(format!("output.{target}"));
     let image = load_image(input)?;
     check_cancel(cancel)?;
-    encode_image(&image, target, File::create(&output)?)?;
+    encode_image(&image, target, options.quality, File::create(&output)?)?;
     check_cancel(cancel)?;
     publish_file(&output, folder, &(stem(input) + "_converted"), target)
 }
@@ -176,17 +176,23 @@ pub fn run_process(program: &Path, arguments: &[OsString], log: &Path, cancel: &
     Err(Error::new(format!("FFmpeg 변환 실패 ({code}): {}", String::from_utf8_lossy(&detail).trim())))
 }
 
-pub fn convert_media(input: &Path, target: &str, ffmpeg: Option<&Path>, cancel: &AtomicBool) -> Result<PathBuf> {
+pub fn convert_media(
+    input: &Path,
+    target: &str,
+    ffmpeg: Option<&Path>,
+    options: &Options,
+    cancel: &AtomicBool,
+) -> Result<PathBuf> {
     let ffmpeg = ffmpeg.filter(|path| path.is_file()).ok_or_else(|| Error::new("FFmpeg 실행 파일을 먼저 선택해 주세요."))?;
-    let options = media_arguments(target).ok_or_else(|| Error::new("지원하지 않는 영상·음성 형식입니다."))?;
+    let codec = media_arguments(target).ok_or_else(|| Error::new("지원하지 않는 영상·음성 형식입니다."))?;
     check_cancel(cancel)?;
-    let folder = parent_folder(input);
+    let folder = options.output_folder(input)?;
     let temporary = temporary_output(folder)?;
     let output = temporary.path().join(format!("output.{target}"));
     let mut arguments: Vec<OsString> =
         ["-nostdin", "-hide_banner", "-loglevel", "error", "-n", "-i"].iter().map(OsString::from).collect();
     arguments.push(input.into());
-    arguments.extend(options.iter().map(OsString::from));
+    arguments.extend(codec.iter().map(OsString::from));
     arguments.push(output.clone().into());
     run_process(ffmpeg, &arguments, &temporary.path().join("errors.log"), cancel)?;
     if fs::metadata(&output).map_or(0, |data| data.len()) == 0 {
@@ -196,11 +202,11 @@ pub fn convert_media(input: &Path, target: &str, ffmpeg: Option<&Path>, cancel: 
     publish_file(&output, folder, &(stem(input) + "_converted"), target)
 }
 
-pub fn create_archive(files: &[PathBuf], cancel: &AtomicBool) -> Result<PathBuf> {
+pub fn create_archive(files: &[PathBuf], options: &Options, cancel: &AtomicBool) -> Result<PathBuf> {
     use chrono::{Datelike, Timelike};
     let first = files.first().ok_or_else(|| Error::new("압축할 파일이 없습니다."))?;
     check_cancel(cancel)?;
-    let folder = parent_folder(first);
+    let folder = options.output_folder(first)?;
     let temporary = temporary_output(folder)?;
     let output = temporary.path().join("output.zip");
     let zip_error = |error: zip::result::ZipError| Error::new(error.to_string());
@@ -222,11 +228,11 @@ pub fn create_archive(files: &[PathBuf], cancel: &AtomicBool) -> Result<PathBuf>
                 [time.month(), time.day(), time.hour(), time.minute(), time.second()].map(|value| value as u8);
             zip::DateTime::from_date_and_time(year, month, day, hour, minute, second).ok()
         });
-        let options = zip::write::SimpleFileOptions::default()
+        let entry = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated)
             .last_modified_time(modified.unwrap_or_default())
             .large_file(true);
-        archive.start_file(name, options).map_err(zip_error)?;
+        archive.start_file(name, entry).map_err(zip_error)?;
         loop {
             check_cancel(cancel)?;
             let count = source.read(&mut buffer)?;

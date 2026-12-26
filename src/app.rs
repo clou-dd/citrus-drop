@@ -10,6 +10,7 @@ use slint::{CloseRequestResponse, ComponentHandle, LogicalSize, Model, ModelRc, 
 
 use crate::jobs::{BatchResult, Event, run_batch};
 use crate::models::{Operation, available_operations, normalize_files};
+use crate::options::{Options, QUALITIES, RESOLUTIONS};
 use crate::platform::{self, Shell, ShellEvent};
 use crate::resources::{NOTICES, save_licenses};
 use crate::storage::Settings;
@@ -105,15 +106,32 @@ impl Controller {
         let notices: Vec<String> = NOTICES.iter().map(|(name, text)| format!("[{name}]\n\n{}", text.trim())).collect();
         state.set_notices(notices.join("\n\n\n").into());
         self.refresh_tray();
+        let choices = |labels: Vec<&str>| {
+            let items: Vec<Choice> =
+                labels.iter().map(|label| Choice { label: (*label).into(), ..Choice::default() }).collect();
+            ModelRc::new(VecModel::from(items))
+        };
+        state.set_qualities(choices(QUALITIES.iter().map(|item| item.1).collect()));
+        state.set_resolutions(choices(RESOLUTIONS.iter().map(|item| item.1).collect()));
+        self.refresh_options();
         self.refresh_ffmpeg();
 
         let logic = self.window.global::<Logic>();
         logic.on_add_files(|| with_current(Self::pick_files));
         logic.on_clear_files(|| with_current(|this| this.set_files(Vec::new())));
         logic.on_move_file(|direction| with_current(|this| this.move_selected(direction)));
+        logic.on_operation_changed(|| with_current(|this| this.refresh_hint()));
         logic.on_run(|| with_current(Self::submit));
         logic.on_cancel(|| with_current(|this| this.cancel_job()));
         logic.on_pick_ffmpeg(|| with_current(Self::pick_ffmpeg));
+        logic.on_pick_quality(|index| {
+            with_current(|this| this.change_options(|options| options.quality = QUALITIES[index as usize].0));
+        });
+        logic.on_pick_resolution(|index| {
+            with_current(|this| this.change_options(|options| options.dpi = RESOLUTIONS[index as usize].0));
+        });
+        logic.on_pick_folder(|| with_current(Self::pick_folder));
+        logic.on_reset_folder(|| with_current(|this| this.change_options(|options| options.folder = None)));
         logic.on_open_licenses(|| {
             with_current(|this| {
                 let result = save_licenses().map_err(|error| error.to_string()).and_then(|path| platform::open_file(&path));
@@ -207,8 +225,8 @@ impl Controller {
         let state = self.state();
         state.set_operations(ModelRc::new(VecModel::from(choices)));
         state.set_selected_operation(if operations.is_empty() { -1 } else { selected as i32 });
-        state.set_operation_hint("결과는 원본과 같은 폴더에 저장하고, 이름이 겹치면 번호를 붙입니다.".into());
         *self.operations.borrow_mut() = operations;
+        self.refresh_hint();
     }
 
     pub fn selected_operation(&self) -> Option<&'static str> {
@@ -262,6 +280,64 @@ impl Controller {
         self.refresh_operations();
     }
 
+    // ---- 설정 ----
+
+    fn pick_folder(self: &Rc<Self>) {
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title("결과를 저장할 폴더 선택")
+            .set_parent(&self.window.window().window_handle());
+        let _ = slint::spawn_local(async move {
+            if let Some(folder) = dialog.pick_folder().await {
+                with_current(|this| this.change_options(|options| options.folder = Some(folder.path().into())));
+            }
+        });
+    }
+
+    pub fn change_options(&self, change: impl FnOnce(&mut Options)) {
+        let mut options = self.settings.borrow().options();
+        change(&mut options);
+        let saved = self.settings.borrow_mut().save_options(&options);
+        if let Err(error) = saved {
+            self.set_status(&format!("설정을 저장하지 못했습니다: {error}"));
+        }
+        self.refresh_options();
+    }
+
+    fn refresh_options(&self) {
+        let options = self.settings.borrow().options();
+        let nearest = |distances: Vec<u16>| {
+            distances.iter().enumerate().min_by_key(|item| item.1).map_or(-1, |(index, _)| index as i32)
+        };
+        let state = self.state();
+        state.set_quality(nearest(QUALITIES.iter().map(|item| item.0.abs_diff(options.quality).into()).collect()));
+        state.set_resolution(nearest(RESOLUTIONS.iter().map(|item| item.0.abs_diff(options.dpi)).collect()));
+        state.set_output_folder(options.folder.map(|folder| folder.display().to_string()).unwrap_or_default().into());
+        self.refresh_hint();
+    }
+
+    /// 고른 형식의 설명에 실제로 적용될 설정을 덧붙입니다.
+    fn refresh_hint(&self) {
+        let options = self.settings.borrow().options();
+        let hint = self.selected_operation().map_or_else(String::new, |id| {
+            let operations = self.operations.borrow();
+            let mut parts: Vec<String> =
+                operations.iter().filter(|item| item.id == id).map(|item| item.description.to_owned()).collect();
+            if matches!(id, "pdf_png" | "pdf_jpg") {
+                parts.push(format!("{} DPI", options.dpi));
+            }
+            if matches!(id, "jpg" | "webp" | "pdf_jpg") {
+                parts.push(format!("품질 {}", options.quality));
+            }
+            if id != "path" {
+                let place =
+                    options.folder.map_or("원본과 같은 폴더".to_owned(), |folder| folder.display().to_string());
+                parts.push(format!("저장 위치: {place}"));
+            }
+            parts.join(". ")
+        });
+        self.state().set_operation_hint(hint.into());
+    }
+
     // ---- 작업 ----
 
     fn submit(self: &Rc<Self>) {
@@ -284,7 +360,7 @@ impl Controller {
             self.copy_paths(&files);
             return;
         }
-        let ffmpeg = self.settings.borrow().ffmpeg();
+        let (ffmpeg, options) = (self.settings.borrow().ffmpeg(), self.settings.borrow().options());
         let cancel = Arc::new(AtomicBool::new(false));
         *self.cancel.borrow_mut() = cancel.clone();
         self.state().set_busy(true);
@@ -292,7 +368,7 @@ impl Controller {
         self.set_status("작업을 시작합니다. 원본 파일은 유지됩니다.");
         std::thread::spawn(move || {
             let report = |event| from_worker(move |this| this.report(event));
-            let work = || run_batch(&files, operation, ffmpeg.as_deref(), &cancel, &report);
+            let work = || run_batch(&files, operation, &options, ffmpeg.as_deref(), &cancel, &report);
             // 예상하지 못한 오류가 나도 화면이 '변환 중'에 멈추지 않게 합니다.
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| {
                 report(Event::Entry {
@@ -373,6 +449,7 @@ impl Controller {
         if self.is_busy() {
             self.reveal();
             self.state().set_about_open(false);
+            self.state().set_settings_open(false);
             self.state().set_quit_open(true);
         } else {
             self.exit();
