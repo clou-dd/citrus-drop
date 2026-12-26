@@ -50,7 +50,7 @@ def publish(root, repository, commit):
     existing = github_release(repository, tag)
     if existing and not existing["draft"]:
         notes = root / f"docs/releases/{tag}.md"
-        if notes.is_file() and existing.get("body", "").replace("\r\n", "\n").strip() != notes.read_text(encoding="utf-8").strip():
+        if notes.is_file() and (existing.get("body") or "").replace("\r\n", "\n").strip() != notes.read_text(encoding="utf-8").strip():
             gh("release", "edit", tag, "--repo", repository, "--notes-file", str(notes))
             print(f"Updated {tag} release notes.")
         print(f"{tag} is already published; its tag, assets and pre-release status are unchanged.")

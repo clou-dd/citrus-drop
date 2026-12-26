@@ -42,6 +42,14 @@ def test_existing_release_updates_only_changed_notes(publisher, tmp_path, monkey
     assert not (tmp_path / "dist/SHA256SUMS.txt").exists()
 
 
+def test_release_without_notes_body_is_updated(publisher, tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(publisher, "github_release", lambda *_: {"draft": False, "body": None})
+    monkeypatch.setattr(publisher, "gh", lambda *args: calls.append(args))
+    publisher.publish(tmp_path, "owner/repo", "commit")
+    assert [call[:3] for call in calls] == [("release", "edit", "v0.3.3")]
+
+
 def test_invalid_executable_is_not_uploaded(publisher, tmp_path, monkeypatch):
     (tmp_path / "dist/CitrusDrop.exe").write_bytes(b"invalid")
     calls = []

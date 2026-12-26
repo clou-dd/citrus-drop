@@ -1,7 +1,6 @@
 import hashlib
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -64,6 +63,18 @@ def test_gif_uses_first_frame(tmp_path):
     output = convert_image(source, "png", threading.Event())
     with Image.open(output) as image:
         assert image.convert("RGB").getpixel((15, 10)) == (255, 0, 0)
+
+
+@pytest.mark.parametrize(("mode", "suffix"), [("I;16", "png"), ("I;16", "tif"), ("I;16B", "tif")])
+def test_16bit_grayscale_keeps_brightness(tmp_path, mode, suffix):
+    source = tmp_path / f"scan.{suffix}"
+    values = (0, 16384, 32768, 65535)
+    order = "big" if mode == "I;16B" else "little"
+    with Image.frombytes(mode, (4, 1), b"".join(value.to_bytes(2, order) for value in values)) as image:
+        image.save(source)
+    output = convert_image(source, "png", threading.Event())
+    with Image.open(output) as image:
+        assert [image.convert("L").getpixel((x, 0)) for x in range(4)] == [0, 64, 128, 255]
 
 
 def test_archive_duplicate_names_and_content(tmp_path):

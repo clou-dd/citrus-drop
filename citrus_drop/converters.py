@@ -5,7 +5,7 @@ import subprocess
 import threading
 import zipfile
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .storage import temporary_output, publish_file
 
@@ -21,14 +21,27 @@ def check_cancel(cancel: threading.Event):
         raise Cancelled("작업을 취소했습니다.")
 
 
+def _to_rgba(image: Image.Image) -> Image.Image:
+    if not image.mode.startswith("I;16"):
+        return image.convert("RGBA")
+    # Pillow는 16비트 회색조를 255에서 잘라내므로 먼저 8비트 범위로 줄입니다.
+    with image.convert("I") as wide, wide.point(lambda value: value * (1 / 257) + 0.5) as scaled, scaled.convert("L") as gray:
+        gray.info.pop("transparency", None)
+        return gray.convert("RGBA")
+
+
 def load_image(path: Path) -> Image.Image:
-    with Image.open(path) as source:
+    try:
+        opened = Image.open(path)
+    except UnidentifiedImageError as error:
+        raise OSError("이미지를 읽을 수 없습니다. 파일이 손상되었거나 확장자와 실제 형식이 다른지 확인해 주세요.") from error
+    with opened as source:
         if source.width * source.height > MAX_PIXELS:
             raise ValueError("1억 픽셀을 넘는 이미지는 처리하지 않습니다.")
         source.seek(0)
         upright = ImageOps.exif_transpose(source)
         try:
-            result = upright.convert("RGBA")
+            result = _to_rgba(upright)
             result.info.clear()
             return result
         finally:
