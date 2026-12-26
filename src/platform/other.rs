@@ -40,3 +40,7 @@ pub fn work_area_height() -> Option<f32> {
 pub fn reduce_motion() -> bool {
     false
 }
+
+pub fn show_in_folder(path: &Path) -> Result<(), String> {
+    open_file(path.parent().unwrap_or(path))
+}

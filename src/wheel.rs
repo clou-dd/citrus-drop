@@ -19,12 +19,102 @@ const GAP: f32 = 0.018;
 const CORNER: f32 = 8.0;
 const LABEL_RADIUS: f32 = 124.0;
 
-// ui/theme.slint와 같은 값입니다. 아래 테스트에서 일치 여부를 확인합니다.
-const GROUND: u32 = 0x0D1626;
-const RAISED: u32 = 0x20314F;
-const TEXT: u32 = 0xF2F5FA;
-const CITRUS: u32 = 0xFFAA5C;
-const ON_CITRUS: u32 = 0x171D26;
+/// 가운데 단추의 반지름입니다.
+const CORE: f32 = 62.0;
+/// 껍질 선의 중심 반지름과 두께입니다.
+const PEEL_RADIUS: f32 = OUTER + 9.0;
+const PEEL_WIDTH: f32 = 8.0;
+
+// 앞의 세 값은 ui/theme.slint와 같아야 합니다. 아래 테스트에서 일치 여부를 확인합니다.
+const INK: u32 = 0x14213A;
+const PITH: u32 = 0xFFF3E2;
+const PEEL: u32 = 0xF28A1E;
+const PEEL_REST: u32 = 0xFFD3A1;
+const FLESH: u32 = 0xFFB45F;
+const FLESH_HOVER: u32 = 0xFFCB8F;
+const FLESH_REST: u32 = 0xFFDDB5;
+
+/// 감귤 단면의 상태. 끌 때 뜨는 메뉴와 기본 창이 같은 그림을 사용합니다.
+#[derive(Default)]
+pub struct Slice<'a> {
+    pub labels: Vec<&'a str>,
+    pub selected: Option<usize>,
+    pub hover: Option<usize>,
+    /// 파일을 창 위로 끌고 있으면 전체를 밝힙니다.
+    pub inviting: bool,
+    /// 작업 중이면 끝난 비율입니다. 껍질이 위에서부터 시계 방향으로 찹니다.
+    pub progress: Option<f32>,
+}
+
+/// 목록이 비었을 때 보여줄 조각 수.
+const EMPTY_SEGMENTS: usize = 9;
+
+/// 논리 좌표가 가리키는 조각입니다. 중앙·조각 사이의 틈은 실행 영역이 아닙니다.
+pub fn hit(count: usize, x: f32, y: f32) -> Option<usize> {
+    let (x, y) = (x - CENTER, y - CENTER);
+    if count == 0 || !(INNER..=OUTER).contains(&x.hypot(y)) {
+        return None;
+    }
+    let step = TAU / count as f32;
+    let angle = (y.atan2(x) + PI / 2.0 + step / 2.0).rem_euclid(TAU);
+    let index = ((angle / step) as usize).min(count - 1);
+    let within = angle - index as f32 * step;
+    (GAP..=step - GAP).contains(&within).then_some(index)
+}
+
+impl Slice<'_> {
+    /// 가로·세로가 `side` 픽셀인 그림. 가운데 단추는 화면 쪽에서 그립니다.
+    pub fn render(&self, side: u32) -> Pixmap {
+        let side = side.max(1);
+        let scale = side as f32 / (CENTER * 2.0);
+        let mut canvas = Canvas {
+            pixmap: Pixmap::new(side, side).expect("그림 크기는 0보다 큽니다"),
+            transform: Transform::from_scale(scale, scale),
+        };
+        self.draw(&mut canvas);
+        canvas.pixmap
+    }
+
+    fn draw(&self, canvas: &mut Canvas) {
+        let pith = PathBuilder::from_circle(CENTER, CENTER, PEEL_RADIUS).expect("원");
+        canvas.fill(&pith, PITH);
+        canvas.stroke(&pith, if self.progress.is_some() { PEEL_REST } else { PEEL }, PEEL_WIDTH);
+        if let Some(arc) = self.progress.and_then(peel) {
+            canvas.stroke(&arc, PEEL, PEEL_WIDTH);
+        }
+        let count = if self.labels.is_empty() { EMPTY_SEGMENTS } else { self.labels.len() };
+        let step = TAU / count as f32;
+        for index in 0..count {
+            let angle = index as f32 * step - PI / 2.0;
+            let selected = self.selected == Some(index);
+            let color = match () {
+                () if selected => INK,
+                () if self.progress.is_some() => FLESH_REST,
+                () if self.inviting || self.hover == Some(index) => FLESH_HOVER,
+                () => FLESH,
+            };
+            let segment = segment(angle, step);
+            canvas.fill(&segment, color);
+            canvas.stroke(&segment, color, CORNER * 2.0);
+            if let Some(label) = self.labels.get(index) {
+                let (x, y) = (CENTER + LABEL_RADIUS * angle.cos(), CENTER + LABEL_RADIUS * angle.sin());
+                canvas.text(label, x, y, 15.0, if selected { PITH } else { INK }, true, 84.0);
+            }
+        }
+    }
+}
+
+/// 위쪽에서 시작해 끝난 비율만큼 도는 껍질 경로입니다.
+fn peel(progress: f32) -> Option<Path> {
+    let points = (progress.clamp(0.0, 1.0) * 180.0).round() as usize;
+    let mut path = PathBuilder::new();
+    for point in 0..=points {
+        let angle = TAU * point as f32 / 180.0 - PI / 2.0;
+        let (x, y) = (CENTER + PEEL_RADIUS * angle.cos(), CENTER + PEEL_RADIUS * angle.sin());
+        if path.is_empty() { path.move_to(x, y) } else { path.line_to(x, y) }
+    }
+    if points == 0 { None } else { path.finish() }
+}
 
 #[derive(Default)]
 pub struct Wheel {
@@ -36,22 +126,9 @@ pub struct Wheel {
 }
 
 impl Wheel {
-    /// 논리 좌표가 가리키는 항목입니다. 중앙·항목 사이의 틈은 실행 영역이 아닙니다.
-    pub fn hit(&self, x: f32, y: f32) -> Option<usize> {
-        let (x, y) = (x - CENTER, y - CENTER);
-        if self.operations.is_empty() || !(INNER..=OUTER).contains(&x.hypot(y)) {
-            return None;
-        }
-        let step = TAU / self.operations.len() as f32;
-        let angle = (y.atan2(x) + PI / 2.0 + step / 2.0).rem_euclid(TAU);
-        let index = ((angle / step) as usize).min(self.operations.len() - 1);
-        let within = angle - index as f32 * step;
-        (GAP..=step - GAP).contains(&within).then_some(index)
-    }
-
     /// 강조 항목이 바뀌어 다시 그려야 하면 true를 반환합니다.
     pub fn point_at(&mut self, x: f32, y: f32) -> bool {
-        let hover = self.hit(x, y);
+        let hover = hit(self.operations.len(), x, y);
         std::mem::replace(&mut self.hover, hover) != hover
     }
 
@@ -76,35 +153,23 @@ impl Wheel {
         };
         // 완전히 투명한 픽셀은 드롭을 뒤 창으로 흘려보내므로 거의 보이지 않는 값으로 채웁니다.
         canvas.pixmap.fill(Color::from_rgba8(0, 0, 0, 1));
-        // 로고의 감귤 단면처럼 껍질 테두리 안에 모서리가 둥근 과육 조각을 둡니다.
-        let circle = PathBuilder::from_circle(CENTER, CENTER, OUTER + 6.0).expect("원");
-        canvas.fill(&circle, GROUND);
-        canvas.stroke(&circle, CITRUS, 3.0);
-        let step = TAU / self.operations.len().max(1) as f32;
-        for (index, operation) in self.operations.iter().enumerate() {
-            let angle = index as f32 * step - PI / 2.0;
-            let active = self.hover == Some(index);
-            let color = if active { CITRUS } else { RAISED };
-            let segment = segment(angle, step);
-            canvas.fill(&segment, color);
-            canvas.stroke(&segment, color, CORNER * 2.0);
-            let (x, y) = (CENTER + LABEL_RADIUS * angle.cos(), CENTER + LABEL_RADIUS * angle.sin());
-            canvas.text(operation.label, x, y, 14.0, if active { ON_CITRUS } else { TEXT }, true, 112.0);
-        }
+        let labels = self.operations.iter().map(|operation| operation.label).collect();
+        Slice { labels, selected: self.hover, ..Slice::default() }.draw(&mut canvas);
+        canvas.fill(&PathBuilder::from_circle(CENTER, CENTER, CORE).expect("원"), INK);
         if let Some(operation) = self.hovered() {
-            canvas.text(operation.label, CENTER, CENTER - 16.0, 18.0, CITRUS, true, 124.0);
-            canvas.text(operation.description, CENTER, CENTER + 16.0, 12.0, TEXT, false, 112.0);
+            canvas.text(operation.label, CENTER, CENTER - 18.0, 16.0, PITH, true, 108.0);
+            canvas.text(operation.description, CENTER, CENTER + 14.0, 12.0, PITH, false, 100.0);
         } else if !self.files.is_empty() {
-            canvas.text(&format!("파일 {}개", self.files.len()), CENTER, CENTER, 16.0, TEXT, true, 124.0);
+            canvas.text(&format!("파일 {}개", self.files.len()), CENTER, CENTER, 16.0, PITH, true, 108.0);
         } else {
-            canvas.text("여기로 끌어오세요", CENTER, CENTER, 14.0, TEXT, true, 124.0);
+            canvas.text("여기로 끌어오세요", CENTER, CENTER, 14.0, PITH, true, 80.0);
         }
         // 양 끝이 둥근 선으로 안내 문구의 알약 모양 바탕을 그립니다.
         let mut pill = PathBuilder::new();
         pill.move_to(66.0, 400.0);
         pill.line_to(314.0, 400.0);
-        canvas.stroke(&pill.finish().expect("선"), GROUND, 32.0);
-        canvas.text(self.hint(), CENTER, 400.0, 12.0, TEXT, false, 264.0);
+        canvas.stroke(&pill.finish().expect("선"), INK, 32.0);
+        canvas.text(self.hint(), CENTER, 400.0, 12.0, PITH, false, 264.0);
         canvas.pixmap
     }
 }
@@ -259,19 +324,23 @@ mod tests {
         Wheel { operations: available_operations(&files, false), files, hover: None, entered: true }
     }
 
+    fn at_point(wheel: &Wheel, x: f32, y: f32) -> Option<usize> {
+        hit(wheel.operations.len(), x, y)
+    }
+
     #[test]
     fn hits_segments_but_not_center_gap_or_outside() {
         let mut wheel = wheel();
-        assert_eq!(wheel.hit(CENTER, CENTER), None);
-        assert_eq!(wheel.hit(0.0, 0.0), None);
-        assert_eq!(wheel.hit(CENTER, 69.0), Some(0));
+        assert_eq!(at_point(&wheel, CENTER, CENTER), None);
+        assert_eq!(at_point(&wheel, 0.0, 0.0), None);
+        assert_eq!(at_point(&wheel, CENTER, 69.0), Some(0));
         let step = TAU / wheel.operations.len() as f32;
         let at = |angle: f32| (CENTER + 121.0 * angle.cos(), CENTER + 121.0 * angle.sin());
         let gap = at(-PI / 2.0 + step / 2.0);
-        assert_eq!(wheel.hit(gap.0, gap.1), None);
+        assert_eq!(at_point(&wheel, gap.0, gap.1), None);
         for index in 0..wheel.operations.len() {
             let point = at(-PI / 2.0 + index as f32 * step);
-            assert_eq!(wheel.hit(point.0, point.1), Some(index));
+            assert_eq!(at_point(&wheel, point.0, point.1), Some(index));
         }
         assert!(wheel.point_at(CENTER, 69.0) && !wheel.point_at(CENTER, 70.0));
         assert_eq!(wheel.hovered().unwrap().id, "png");
@@ -287,8 +356,19 @@ mod tests {
             let at = |x: f32, y: f32| pixmap.pixel((x * scale) as u32, (y * scale) as u32).unwrap();
             assert_eq!(at(1.0, 1.0).alpha(), 1);
             let highlight = at(CENTER, 24.0);
-            assert_eq!((highlight.red(), highlight.green(), highlight.blue()), (0xFF, 0xAA, 0x5C));
+            assert_eq!((highlight.red(), highlight.green(), highlight.blue()), (0x14, 0x21, 0x3A));
         }
+    }
+
+    #[test]
+    fn peel_fills_clockwise_with_the_progress() {
+        let slice = Slice { progress: Some(0.5), ..Slice::default() }.render(380);
+        let red_green_blue = |x: f32, y: f32| {
+            let pixel = slice.pixel(x as u32, y as u32).unwrap();
+            u32::from_be_bytes([0, pixel.red(), pixel.green(), pixel.blue()])
+        };
+        assert_eq!(red_green_blue(CENTER + PEEL_RADIUS, CENTER), PEEL);
+        assert_eq!(red_green_blue(CENTER - PEEL_RADIUS, CENTER), PEEL_REST);
     }
 
     #[test]
@@ -313,9 +393,7 @@ mod tests {
     #[test]
     fn colors_match_the_window_theme() {
         let theme = include_str!("../ui/theme.slint");
-        for (name, color) in
-            [("ground", GROUND), ("raised", RAISED), ("text", TEXT), ("citrus", CITRUS), ("on-citrus", ON_CITRUS)]
-        {
+        for (name, color) in [("ink", INK), ("pith", PITH), ("peel", PEEL)] {
             assert!(theme.contains(&format!("<color> {name}: #{color:06X};")), "{name}");
         }
     }

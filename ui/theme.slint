@@ -1,32 +1,45 @@
+import { Palette } from "std-widgets.slint";
 import "../assets/fonts/Pretendard-Regular.otf";
 import "../assets/fonts/Pretendard-SemiBold.otf";
 import "../assets/fonts/Pretendard-Bold.otf";
 
-// 로고의 남색 바탕과 감귤색에서 가져온 색입니다. 원형 메뉴는 src/wheel.rs의 같은 값을 사용합니다.
+// 창은 Windows의 밝은 화면과 어두운 화면을 따릅니다. 강한 색은 감귤 메뉴에만 쓰고 나머지는 로고의 남색 계열로 둡니다.
 export global Theme {
-    out property <color> ground: #0D1626;
-    out property <color> surface: #14213A;
-    out property <color> raised: #20314F;
-    out property <color> raised-hover: #2C4166;
-    out property <color> raised-press: #192741;
-    out property <color> line: #5F779F;
-    out property <color> text: #F2F5FA;
-    out property <color> muted: #AEBCD2;
-    out property <color> disabled: #8292AD;
-    out property <color> citrus: #FFAA5C;
-    out property <color> citrus-hover: #FFBE82;
-    out property <color> citrus-press: #EE9542;
-    out property <color> on-citrus: #171D26;
-    out property <color> drop-active: #33302F;
-    out property <color> danger: #FF9B95;
-    out property <color> danger-hover: #6B2F39;
-    out property <color> danger-press: #54232C;
-    out property <color> scrim: #060B14CC;
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+
+    out property <color> ground: root.dark ? #0D1626 : #F5F7FB;
+    out property <color> panel: root.dark ? #14213A : #E6EBF5;
+    out property <color> sheet: root.dark ? #14213A : #F5F7FB;
+    out property <color> raised: root.dark ? #20314F : #DDE4F0;
+    out property <color> raised-hover: root.dark ? #2C4166 : #CDD7E8;
+    out property <color> raised-press: root.dark ? #192741 : #BDCADF;
+    out property <color> line: root.dark ? #5F779F : #6B7F9F;
+    out property <color> text: root.dark ? #F2F5FA : #14213A;
+    out property <color> muted: root.dark ? #AEBCD2 : #46566F;
+    out property <color> disabled: root.dark ? #8292AD : #5E6D86;
+    // 고른 항목과 창의 주 버튼
+    out property <color> strong: root.dark ? #F2F5FA : #14213A;
+    out property <color> strong-hover: root.dark ? #D5DEEC : #2C4166;
+    out property <color> strong-press: root.dark ? #BDCADF : #0D1626;
+    out property <color> on-strong: root.dark ? #14213A : #F5F7FB;
+    // 포커스, 끌어온 파일, 편집 표시
+    out property <color> accent: root.dark ? #FFB45F : #9A4A00;
+    out property <color> danger: root.dark ? #FF9B95 : #A3262A;
+    out property <color> danger-hover: root.dark ? #6B2F39 : #F3CFCF;
+    out property <color> danger-press: root.dark ? #54232C : #E9B8B9;
+    out property <color> scrim: root.dark ? #060B14CC : #14213A99;
+
+    // 감귤은 밝기와 관계없이 같은 색입니다. 조각은 src/wheel.rs가 그리며 같은 값을 사용합니다.
+    out property <color> ink: #14213A;
+    out property <color> ink-hover: #2C4166;
+    out property <color> ink-press: #0D1626;
+    out property <color> pith: #FFF3E2;
+    out property <color> peel: #F28A1E;
 
     // 보조 설명, 본문, 강조, 소제목, 제목
     out property <length> small: 12px;
     out property <length> body: 14px;
-    out property <length> strong: 16px;
-    out property <length> subheading: 18px;
-    out property <length> heading: 28px;
+    out property <length> strong-size: 16px;
+    out property <length> subheading: 20px;
+    out property <length> heading: 32px;
 }

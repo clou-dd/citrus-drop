@@ -20,10 +20,12 @@ Linux에서도 화면과 변환을 개발·테스트할 수 있습니다. 전역
 
 | 파일 | 담당 |
 | --- | --- |
-| `ui/main.slint` | 기본 창의 배치와 문구 |
-| `ui/controls.slint`, `ui/theme.slint` | 버튼·칩 등 공통 요소, 색과 글자 크기 |
+| `ui/main.slint` | 기본 창: 왼쪽의 파일과 결과, 오른쪽의 감귤 메뉴 |
+| `ui/editor.slint`, `ui/sheets.slint` | 이미지 편집, 설정·정보·종료 확인 창 |
+| `ui/state.slint` | Rust와 주고받는 상태와 콜백 |
+| `ui/controls.slint`, `ui/theme.slint` | 버튼·칩 등 공통 요소, 밝은·어두운 화면의 색과 글자 크기 |
 | `src/app.rs` | 화면·트레이·작업 스레드 연결, 종료 |
-| `src/wheel.rs` | 원형 메뉴의 판정과 그리기 |
+| `src/wheel.rs` | 감귤 메뉴의 판정과 그리기. 끌 때 뜨는 메뉴와 기본 창이 함께 사용 |
 | `src/gesture.rs` | 드래그 중 Shift를 알아보는 상태 기계 |
 | `src/platform/windows.rs` | 트레이, 원형 메뉴 창, OLE 파일 드롭, 입력 상태 |
 | `src/models.rs` | 지원 형식과 메뉴 규칙 |

@@ -661,3 +661,18 @@ pub fn reduce_motion() -> bool {
     };
     read.is_ok() && !animated.as_bool()
 }
+
+/// 탐색기에서 결과가 있는 폴더를 열고 그 파일을 선택합니다.
+pub fn show_in_folder(path: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
+    if !path.exists() {
+        return Err("파일을 찾을 수 없습니다. 옮기거나 지웠는지 확인해 주세요.".into());
+    }
+    // 탐색기는 경로만 따옴표로 묶은 형식을 받습니다. Windows 경로에는 따옴표가 들어갈 수 없습니다.
+    std::process::Command::new("explorer.exe")
+        .raw_arg(format!("/select,\"{}\"", path.display()))
+        .spawn()
+        .map(drop)
+        .map_err(|error| error.to_string())
+}

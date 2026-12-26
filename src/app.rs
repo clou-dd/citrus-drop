@@ -1,7 +1,7 @@
 //! 화면·트레이·작업 스레드의 연결 지점.
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,12 +22,13 @@ use crate::pages;
 use crate::platform::{self, Shell, ShellEvent};
 use crate::resources::{NOTICES, save_licenses};
 use crate::storage::Settings;
+use crate::wheel::{self, Slice};
 
 pub mod ui {
     #![allow(clippy::all, clippy::pedantic)]
     slint::include_modules!();
 }
-use ui::{Choice, Crop, Editor, FileItem, HistoryItem, Logic, MainWindow, State};
+use ui::{Choice, Crop, Editor, FileItem, HistoryItem, Logic, MainWindow, State, Wheel};
 
 const HISTORY_LIMIT: usize = 100;
 /// 편집 화면에 보여줄 미리보기의 최대 크기.
@@ -35,6 +36,9 @@ const PREVIEW_EDGE: u32 = 1200;
 const ASPECTS: [(&str, Option<f32>); 5] =
     [("전체", None), ("1:1", Some(1.0)), ("4:3", Some(4.0 / 3.0)), ("3:2", Some(1.5)), ("16:9", Some(16.0 / 9.0))];
 const EDGES: [(&str, &str); 5] = [("원본", ""), ("3840", "3840"), ("1920", "1920"), ("1280", "1280"), ("800", "800")];
+
+/// 파일 목록과 각 파일의 편집.
+type FileSet = (Vec<PathBuf>, HashMap<PathBuf, Edit>);
 
 /// 편집 창에서 다루는 이미지. 적용하기 전에는 목록에 반영하지 않습니다.
 struct Editing {
@@ -63,6 +67,20 @@ fn parse_edge(text: &str) -> Option<Option<u32>> {
     }
 }
 
+fn draw_wheel(operations: &ModelRc<Choice>, selected: i32, hover: i32, progress: f32, side: f32) -> slint::Image {
+    let labels: Vec<_> = operations.iter().map(|choice| choice.label).collect();
+    let picture = Slice {
+        labels: labels.iter().map(AsRef::as_ref).collect(),
+        selected: usize::try_from(selected).ok(),
+        hover: usize::try_from(hover).ok(),
+        inviting: hover == -2,
+        progress: (progress >= 0.0).then_some(progress),
+    }
+    .render(side as u32);
+    let buffer = SharedPixelBuffer::clone_from_slice(picture.data(), picture.width(), picture.height());
+    slint::Image::from_rgba8_premultiplied(buffer)
+}
+
 fn takes_pages(operation: &str) -> bool {
     matches!(operation, "pdf_png" | "pdf_jpg" | "pdf_txt" | "pdf_split")
 }
@@ -88,7 +106,7 @@ pub struct Controller {
     files: RefCell<Vec<PathBuf>>,
     edits: RefCell<HashMap<PathBuf, Edit>>,
     /// 되돌릴 수 있도록 보관한, 마지막으로 비운 목록.
-    cleared: RefCell<Option<(Vec<PathBuf>, HashMap<PathBuf, Edit>)>>,
+    cleared: RefCell<Option<FileSet>>,
     editing: RefCell<Option<Editing>>,
     /// 편집하려고 여는 중인 이미지. 이름이 같은 다른 폴더의 파일과 구분합니다.
     opening: RefCell<Option<PathBuf>>,
@@ -163,6 +181,12 @@ impl Controller {
         self.refresh_options();
         self.refresh_ffmpeg();
 
+        let menu = self.window.global::<Wheel>();
+        menu.on_picture(|operations, selected, hover, progress, side| {
+            draw_wheel(&operations, selected, hover, progress, side)
+        });
+        menu.on_hit(|count, x, y| wheel::hit(count as usize, x, y).map_or(-1, |index| index as i32));
+
         let logic = self.window.global::<Logic>();
         logic.on_add_files(|| with_current(Self::pick_files));
         logic.on_clear_files(|| {
@@ -219,6 +243,13 @@ impl Controller {
                 }
             });
         });
+        logic.on_show_result(|path| {
+            with_current(|this| {
+                if let Err(error) = platform::show_in_folder(path.as_str().as_ref()) {
+                    this.set_status(&format!("폴더를 열지 못했습니다: {error}"));
+                }
+            });
+        });
         logic.on_close_window(|| with_current(|this| this.close_window()));
         logic.on_quit(|| with_current(|this| this.request_quit()));
         logic.on_confirm_quit(|| with_current(|this| this.confirm_quit()));
@@ -229,7 +260,7 @@ impl Controller {
 
         // 배율이 높은 노트북에서도 창이 작업 표시줄 밖으로 나가지 않게 합니다.
         if let Some(height) = platform::work_area_height() {
-            self.window.window().set_size(WindowSize::Logical(LogicalSize::new(760.0, (height - 48.0).clamp(560.0, 800.0))));
+            self.window.window().set_size(WindowSize::Logical(LogicalSize::new(960.0, (height - 48.0).clamp(520.0, 640.0))));
         }
         if Shell::GESTURE_SUPPORTED {
             self.timer.start(TimerMode::Repeated, Duration::from_millis(25), || with_current(|this| this.poll()));
@@ -313,6 +344,8 @@ impl Controller {
         let state = self.state();
         state.set_operations(ModelRc::new(VecModel::from(choices)));
         state.set_selected_operation(if operations.is_empty() { -1 } else { selected as i32 });
+        let media = |path: &PathBuf| matches!(file_kind(path), FileKind::Video | FileKind::Audio);
+        state.set_ffmpeg_needed(!state.get_ffmpeg_ready() && self.files.borrow().iter().any(media));
         *self.operations.borrow_mut() = operations;
         self.refresh_hint();
     }
@@ -424,12 +457,13 @@ impl Controller {
             if id == "zip" && !self.edits.borrow().is_empty() {
                 parts.push("이미지 편집은 적용하지 않음".into());
             }
+            let mut hint = parts.join(". ");
             if id != "path" {
                 let place =
                     options.folder.map_or("원본과 같은 폴더".to_owned(), |folder| folder.display().to_string());
-                parts.push(format!("저장 위치: {place}"));
+                hint += &format!("\n저장 위치: {place}");
             }
-            parts.join(". ")
+            hint
         });
         self.state().set_pages_visible(self.selected_operation().is_some_and(takes_pages));
         self.state().set_operation_hint(hint.into());
@@ -678,8 +712,10 @@ impl Controller {
     }
 
     pub fn add_history(&self, message: &str, failed: bool) {
+        // 성공 기록이 결과의 위치일 때만 폴더를 열 수 있습니다.
+        let path = if !failed && Path::new(message).is_absolute() { message } else { "" };
         let time = chrono::Local::now().format("%H:%M:%S").to_string();
-        self.history.insert(0, HistoryItem { time: time.into(), message: message.into(), failed });
+        self.history.insert(0, HistoryItem { time: time.into(), message: message.into(), path: path.into(), failed });
         while self.history.row_count() > HISTORY_LIMIT {
             self.history.remove(HISTORY_LIMIT);
         }

@@ -71,12 +71,12 @@ fn window_behaviour() {
         .collect();
     let controller = Controller::new(Settings::load(folder.path().join("settings")), false).unwrap();
     // 테스트 도구는 스크롤로 가려진 요소를 찾지 않으므로 전체가 보이는 크기를 사용합니다.
-    controller.window.window().set_size(slint::LogicalSize::new(760.0, 1400.0));
+    controller.window.window().set_size(slint::LogicalSize::new(960.0, 1000.0));
     controller.window.show().unwrap();
     let state = controller.window.global::<State>();
 
-    // 파일이 없으면 놓을 곳을 안내하고 실행할 수 없습니다.
-    assert!(!enabled(&controller, "변환 실행") && find(&controller, "출력 형식").is_none());
+    // 파일이 없으면 가운데 단추로 파일을 추가하고, 고를 형식은 없습니다.
+    assert!(!enabled(&controller, "변환 실행") && find(&controller, "PNG").is_none() && enabled(&controller, "파일 추가"));
 
     // 파일을 추가하면 형식을 고를 수 있고, 중복과 폴더는 제외합니다.
     controller.add_files(files.clone());
@@ -84,6 +84,21 @@ fn window_behaviour() {
     assert_eq!(controller.files(), files);
     assert!(state.get_status().contains("새로 추가할 파일이 없습니다"));
     assert!(enabled(&controller, "변환 실행"));
+
+    // 감귤 조각을 누르거나, 탭으로 옮겨 가 화살표로 형식을 고릅니다.
+    let jpg = find(&controller, "JPG").unwrap();
+    let (origin, size) = (jpg.absolute_position(), jpg.size());
+    let position = slint::LogicalPosition::new(origin.x + size.width / 2.0, origin.y + size.height / 2.0);
+    let button = PointerEventButton::Left;
+    controller.window.window().dispatch_event(WindowEvent::PointerMoved { position });
+    controller.window.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+    controller.window.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+    assert_eq!(controller.selected_operation(), Some("jpg"));
+    let turned = (0..20).any(|_| {
+        keys(&controller, &[Key::Tab, Key::RightArrow]);
+        controller.selected_operation() == Some("bmp")
+    });
+    assert!(turned && controller.files() == files);
 
     // 순서를 바꿔도 고른 형식은 유지합니다.
     press(&controller, "PDF 만들기");
@@ -112,6 +127,8 @@ fn window_behaviour() {
     let history = state.get_history();
     assert_eq!(history.row_count(), 1);
     assert!(history.row_data(0).unwrap().message.ends_with(".pdf"));
+    assert_eq!(history.row_data(0).unwrap().path, history.row_data(0).unwrap().message);
+    assert!(enabled(&controller, "폴더 열기"));
 
     // 실패는 이유와 함께 기록합니다.
     let broken = folder.path().join("broken.png");
@@ -119,7 +136,7 @@ fn window_behaviour() {
     controller.execute(vec![broken], "jpg");
     wait_idle(&controller);
     let entry = history.row_data(0).unwrap();
-    assert!(entry.failed && entry.message.contains("이미지를 읽을 수 없습니다"));
+    assert!(entry.failed && entry.path.is_empty() && entry.message.contains("이미지를 읽을 수 없습니다"));
 
     // 설정은 바로 저장하고 안내와 결과 위치에 반영합니다.
     press(&controller, "JPG");

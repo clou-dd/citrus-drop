@@ -1,0 +1,103 @@
+import { Choice } from "controls.slint";
+
+export struct FileItem { name: string, folder: string, image: bool, edits: string }
+export struct Crop { left: float, top: float, right: float, bottom: float }
+// path는 탐색기에서 보여줄 결과의 위치입니다. 없으면 비어 있습니다.
+export struct HistoryItem { time: string, message: string, path: string, failed: bool }
+
+// 이미지 편집 창의 상태입니다. 자르기 영역은 이미지에 대한 0~1 비율입니다.
+export global Editor {
+    in-out property <bool> open;
+    in property <bool> loading;
+    in property <string> name;
+    in property <image> picture;
+    in-out property <Crop> crop: { left: 0, top: 0, right: 1, bottom: 1 };
+    in property <[Choice]> aspects;
+    in-out property <int> aspect;
+    in property <[Choice]> edges;
+    in-out property <int> edge;
+    in-out property <string> edge-text;
+    in property <string> result;
+    in property <bool> valid: true;
+    in property <int> image-count;
+    callback show(int);
+    callback rotate-left();
+    callback rotate-right();
+    callback flip-horizontal();
+    callback flip-vertical();
+    callback pick-aspect(int);
+    callback crop-changed();
+    callback pick-edge(int);
+    callback edge-edited();
+    callback reset();
+    callback apply(bool);
+}
+
+// Rust가 채우는 상태입니다.
+export global State {
+    in property <[FileItem]> files;
+    in-out property <int> selected-file: -1;
+    in property <[Choice]> operations;
+    in-out property <int> selected-operation: -1;
+    in property <string> operation-hint;
+    in property <bool> pages-visible;
+    in-out property <string> pages;
+    in property <string> pages-error;
+    in property <bool> can-undo;
+    // 0~1. 아직 알 수 없으면 0입니다.
+    in property <float> progress;
+    in property <bool> reduce-motion;
+    in property <[HistoryItem]> history;
+    in property <string> status: "준비되었습니다. 파일은 서버로 업로드되지 않습니다.";
+    in property <bool> busy;
+    in property <bool> cancelling;
+    in property <bool> drag-active;
+    in property <bool> gesture-supported;
+    in-out property <bool> gesture-enabled;
+    in property <bool> ffmpeg-ready;
+    // FFmpeg가 없어서 변환할 수 없는 영상이나 음성이 목록에 있습니다.
+    in property <bool> ffmpeg-needed;
+    in property <bool> stays-in-tray;
+    in property <[Choice]> qualities;
+    in-out property <int> quality;
+    in property <[Choice]> resolutions;
+    in-out property <int> resolution;
+    in property <string> output-folder;
+    in-out property <bool> settings-open;
+    in property <string> version;
+    in property <string> notices;
+    in-out property <bool> about-open;
+    in-out property <bool> quit-open;
+}
+
+export global Logic {
+    callback add-files();
+    callback clear-files();
+    callback undo-clear();
+    callback remove-file(int);
+    callback pages-edited();
+    callback move-file(int);
+    callback run();
+    callback cancel();
+    callback operation-changed();
+    callback pick-quality(int);
+    callback pick-resolution(int);
+    callback pick-folder();
+    callback reset-folder();
+    callback pick-ffmpeg();
+    callback open-licenses();
+    callback show-result(string);
+    callback close-window();
+    callback quit();
+    callback confirm-quit();
+}
+
+// src/wheel.rs의 그림과 판정을 창에서도 사용합니다. 끌 때 뜨는 메뉴와 항상 같은 모양입니다.
+export global Wheel {
+    // 메뉴의 원래 크기. 좌표는 이 크기를 기준으로 합니다.
+    out property <length> size: 380px;
+    // (조각, 고른 조각, 가리킨 조각, 진행 비율, 그림의 픽셀 크기). 진행 중이 아니면 비율은 음수입니다.
+    pure callback picture([Choice], int, int, float, float) -> image;
+    // 조각 수와 좌표로 조각 번호를 찾습니다. 조각이 아니면 -1입니다.
+    pure callback hit(int, float, float) -> int;
+}

@@ -29,7 +29,7 @@ fn main() {
     fs::write(output.join("embedded.rs"), source).expect("write");
 
     let config = slint_build::CompilerConfiguration::new()
-        .with_style("fluent-dark".into())
+        .with_style("fluent".into())
         .embed_resources(slint_build::EmbedResourcesKind::EmbedFiles)
         .with_debug_info(env::var("PROFILE").as_deref() == Ok("debug"));
     slint_build::compile_with_config("ui/main.slint", config).expect("ui/main.slint");

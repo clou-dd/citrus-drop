@@ -1,22 +1,7 @@
 import { Theme } from "theme.slint";
 
-// 키보드로 옮긴 포커스를 화면이 따라가게 합니다. 스크롤 영역은 MainWindow가 움직입니다.
-export global Focus {
-    in-out property <length> top;
-    in-out property <length> bottom;
-    in-out property <int> moves;
-    // 스크롤하지 않는 머리말과 바닥의 버튼은 제외합니다.
-    in-out property <bool> inside;
-    public function reveal(top: length, height: length, inside: bool) {
-        root.inside = inside;
-        root.top = top;
-        root.bottom = top + height;
-        root.moves += 1;
-    }
-}
-
-// 요소 바깥에 2px 띄워 그립니다. 감귤색으로 채운 요소에서도 구분되고 배치는 움직이지 않습니다.
-component FocusRing {
+// 요소 바깥에 2px 띄워 그립니다. 채운 요소에서도 구분되고 배치는 움직이지 않습니다.
+export component FocusRing {
     in property <length> radius;
 
     Rectangle {
@@ -26,7 +11,7 @@ component FocusRing {
         height: root.height + 8px;
         border-radius: root.radius + 4px;
         border-width: 2px;
-        border-color: Theme.citrus;
+        border-color: Theme.accent;
     }
 }
 
@@ -40,7 +25,7 @@ export component Label inherits Text {
 
 export component Section inherits Text {
     color: Theme.text;
-    font-size: Theme.strong;
+    font-size: Theme.strong-size;
     font-weight: 600;
     vertical-alignment: center;
 }
@@ -49,7 +34,6 @@ export component Button inherits Rectangle {
     in property <string> text;
     in property <string> description;
     in property <bool> enabled: true;
-    in property <bool> pinned;
     in property <ButtonKind> kind: ButtonKind.normal;
     callback clicked();
 
@@ -63,7 +47,7 @@ export component Button inherits Rectangle {
     accessible-action-default => { if (root.enabled) { root.clicked(); } }
 
     forward-focus: scope;
-    height: root.primary ? 44px : 34px;
+    height: 34px;
     horizontal-stretch: 0;
     min-width: content.min-width;
     border-radius: 8px;
@@ -77,28 +61,28 @@ export component Button inherits Rectangle {
             label.color: Theme.disabled;
         }
         pressed when touch.pressed : {
-            background: root.primary ? Theme.citrus-press : root.kind == ButtonKind.danger ? Theme.danger-press : Theme.raised-press;
-            label.color: root.primary ? Theme.on-citrus : Theme.text;
+            background: root.primary ? Theme.strong-press : root.kind == ButtonKind.danger ? Theme.danger-press : Theme.raised-press;
+            label.color: root.primary ? Theme.on-strong : Theme.text;
         }
         hover when touch.has-hover : {
-            background: root.primary ? Theme.citrus-hover : root.kind == ButtonKind.danger ? Theme.danger-hover : root.flat ? Theme.raised : Theme.raised-hover;
-            label.color: root.primary ? Theme.on-citrus : Theme.text;
+            background: root.primary ? Theme.strong-hover : root.kind == ButtonKind.danger ? Theme.danger-hover : root.flat ? Theme.raised : Theme.raised-hover;
+            label.color: root.primary ? Theme.on-strong : Theme.text;
         }
         normal when true : {
-            background: root.primary ? Theme.citrus : root.flat ? transparent : Theme.raised;
-            label.color: root.primary ? Theme.on-citrus : root.flat ? Theme.muted : Theme.text;
+            background: root.primary ? Theme.strong : root.flat ? transparent : Theme.raised;
+            label.color: root.primary ? Theme.on-strong : root.flat ? Theme.muted : Theme.text;
         }
     ]
 
     if scope.has-focus : FocusRing { width: 100%; height: 100%; radius: root.border-radius; }
 
     content := HorizontalLayout {
-        padding-left: root.primary ? 24px : 14px;
+        padding-left: root.primary ? 18px : 14px;
         padding-right: self.padding-left;
         label := Text {
             text: root.text;
-            font-size: root.primary ? Theme.strong : Theme.body;
-            font-weight: root.primary ? 700 : 400;
+            font-size: Theme.body;
+            font-weight: root.primary ? 600 : 400;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
@@ -114,11 +98,6 @@ export component Button inherits Rectangle {
         enabled: root.enabled;
         focus-on-click: false;
         width: 0px;
-        focus-gained(reason) => {
-            if (reason == FocusReason.tab-navigation) {
-                Focus.reveal(root.absolute-position.y, root.height, !root.pinned);
-            }
-        }
         key-pressed(event) => {
             if (event.text == " " || event.text == Key.Return) {
                 root.clicked();
@@ -167,12 +146,12 @@ export component CheckBox inherits Rectangle {
                 height: 20px;
                 border-radius: 4px;
                 border-width: 2px;
-                border-color: !root.enabled ? Theme.raised : root.checked || touch.has-hover ? Theme.citrus : Theme.line;
-                background: root.checked && root.enabled ? (touch.pressed ? Theme.citrus-press : Theme.citrus) : touch.pressed ? Theme.raised-press : Theme.surface;
+                border-color: !root.enabled ? Theme.raised : root.checked || touch.has-hover ? Theme.strong : Theme.line;
+                background: root.checked && root.enabled ? (touch.pressed ? Theme.strong-press : Theme.strong) : touch.pressed ? Theme.raised-press : Theme.sheet;
                 if root.checked : Path {
                     width: 10px;
                     height: 8px;
-                    stroke: root.enabled ? Theme.on-citrus : Theme.disabled;
+                    stroke: root.enabled ? Theme.on-strong : Theme.disabled;
                     stroke-width: 2px;
                     stroke-line-cap: round;
                     viewbox-width: 10;
@@ -199,11 +178,6 @@ export component CheckBox inherits Rectangle {
         enabled: root.enabled;
         focus-on-click: false;
         width: 0px;
-        focus-gained(reason) => {
-            if (reason == FocusReason.tab-navigation) {
-                Focus.reveal(root.absolute-position.y, root.height, true);
-            }
-        }
         key-pressed(event) => {
             if (event.text == " ") {
                 root.toggle();
@@ -235,7 +209,7 @@ component Chip inherits Rectangle {
     height: 36px;
     width: content.preferred-width;
     border-radius: 18px;
-    background: root.selected ? Theme.citrus : touch.pressed ? Theme.raised-press : touch.has-hover ? Theme.raised-hover : Theme.raised;
+    background: root.selected ? Theme.strong : touch.pressed ? Theme.raised-press : touch.has-hover ? Theme.raised-hover : Theme.raised;
     animate background { duration: touch.pressed ? 0ms : 100ms; }
     if root.selected && root.focused : FocusRing { width: 100%; height: 100%; radius: 18px; }
 
@@ -244,7 +218,7 @@ component Chip inherits Rectangle {
         padding-right: 16px;
         Text {
             text: root.text;
-            color: root.selected ? Theme.on-citrus : Theme.text;
+            color: root.selected ? Theme.on-strong : Theme.text;
             font-size: Theme.body;
             font-weight: 600;
             horizontal-alignment: center;
@@ -279,11 +253,6 @@ export component ChipGroup inherits Rectangle {
 
     scope := FocusScope {
         focus-on-click: false;
-        focus-gained(reason) => {
-            if (reason == FocusReason.tab-navigation) {
-                Focus.reveal(root.absolute-position.y, root.height, true);
-            }
-        }
         key-pressed(event) => {
             if (event.text == Key.RightArrow || event.text == Key.DownArrow) {
                 root.select(root.current + 1);
@@ -330,7 +299,7 @@ export component Field inherits Rectangle {
     horizontal-stretch: 0;
     border-radius: 8px;
     border-width: 2px;
-    border-color: root.invalid ? Theme.danger : input.has-focus ? Theme.citrus : Theme.line;
+    border-color: root.invalid ? Theme.danger : input.has-focus ? Theme.accent : Theme.line;
     background: Theme.ground;
     clip: true;
 
@@ -352,14 +321,9 @@ export component Field inherits Rectangle {
         font-size: Theme.body;
         vertical-alignment: center;
         single-line: true;
-        selection-background-color: Theme.citrus;
-        selection-foreground-color: Theme.on-citrus;
+        selection-background-color: Theme.strong;
+        selection-foreground-color: Theme.on-strong;
         edited => { root.edited(); }
-        changed has-focus => {
-            if (self.has-focus) {
-                Focus.reveal(root.absolute-position.y, root.height, true);
-            }
-        }
     }
 }
 
@@ -396,7 +360,7 @@ export component Sheet inherits Rectangle {
         Rectangle {
             width: min(root.sheet-width, root.width - 48px);
             height: root.sheet-height > 0px ? min(root.sheet-height, root.height - 48px) : content.preferred-height;
-            background: Theme.surface;
+            background: Theme.sheet;
             border-radius: 16px;
             content := VerticalLayout {
                 padding: 24px;

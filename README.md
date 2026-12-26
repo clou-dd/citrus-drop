@@ -4,9 +4,9 @@
 
 **파일을 끌고 Shift를 누르면, 원하는 형식으로 변환됩니다.**
 
-> **v0.7.0 · Pre-release**: 기능을 추가하고 다듬는 개발 중 버전입니다.
+> **v0.8.0 · Pre-release**: 기능을 추가하고 다듬는 개발 중 버전입니다.
 
-**[Windows EXE 다운로드](https://github.com/clou-dd/citrus-drop/releases/download/v0.7.0/CitrusDrop.exe)** · [릴리스 안내](https://github.com/clou-dd/citrus-drop/releases/tag/v0.7.0)
+**[Windows EXE 다운로드](https://github.com/clou-dd/citrus-drop/releases/download/v0.8.0/CitrusDrop.exe)** · [릴리스 안내](https://github.com/clou-dd/citrus-drop/releases/tag/v0.8.0)
 
 Windows 10/11 64비트에서 다운로드한 `CitrusDrop.exe`를 실행하세요. 파일은 서버에 업로드하지 않고 PC에서 처리합니다.
 
@@ -14,13 +14,15 @@ Windows 10/11 64비트에서 다운로드한 `CitrusDrop.exe`를 실행하세요
 
 1. 파일을 마우스로 끌기 시작합니다.
 2. 끄는 도중 **Shift를 한 번** 누릅니다.
-3. 원형 메뉴에서 원하는 형식 위에 놓습니다.
+3. 감귤 모양 메뉴에서 원하는 형식 위에 놓습니다.
 
-<img src="docs/screenshots/radial-menu.png" alt="드래그 중 Shift로 표시하는 원형 선택 메뉴" width="380">
+<img src="docs/screenshots/radial-menu.png" alt="드래그 중 Shift로 표시하는 감귤 모양 원형 메뉴" width="380">
 
-원본은 유지하고 같은 폴더에 결과를 저장합니다. 저장 위치와 이미지 품질, PDF 해상도는 `설정`에서 바꿀 수 있습니다. 기본 창에서 파일을 추가해 변환할 수도 있습니다.
+원본은 유지하고 같은 폴더에 결과를 저장합니다. 저장 위치와 이미지 품질, PDF 해상도는 `설정`에서 바꿀 수 있습니다. 기본 창에도 같은 메뉴가 있어, 파일을 놓고 조각에서 형식을 고른 뒤 가운데를 눌러 변환할 수도 있습니다. 화면은 Windows의 밝은·어두운 설정을 따릅니다.
 
-<img src="docs/screenshots/main-window.png" alt="파일 목록과 출력 형식을 고르는 기본 창" width="560">
+<img src="docs/screenshots/main-window.png" alt="왼쪽에 파일 목록, 오른쪽에 형식을 고르는 감귤 메뉴가 있는 기본 창" width="640">
+
+<img src="docs/screenshots/dark-window.png" alt="변환을 마치고 결과를 보여주는 어두운 화면" width="640">
 
 [사용 안내 영상 보기](docs/demo/citrus-drop-guide.mp4) (v0.3.3 화면)
 
@@ -28,7 +30,7 @@ Windows 10/11 64비트에서 다운로드한 `CitrusDrop.exe`를 실행하세요
 
 목록의 이미지를 두 번 클릭하면 회전·뒤집기·자르기·크기 줄이기를 할 수 있습니다. 원본은 바꾸지 않고 변환할 때 적용합니다.
 
-<img src="docs/screenshots/image-editor.png" alt="자를 영역과 크기를 고르는 이미지 편집 화면" width="560">
+<img src="docs/screenshots/image-editor.png" alt="자를 영역과 크기를 고르는 이미지 편집 화면" width="640">
 
 ## 지원 기능
 
@@ -39,7 +41,7 @@ Windows 10/11 64비트에서 다운로드한 `CitrusDrop.exe`를 실행하세요
 | 영상·음성 | MP4·WebM, MP3·WAV·FLAC·OGG 등으로 변환 |
 | 일반 파일 | ZIP 압축, 전체 경로 복사 |
 
-- 영상·음성 변환은 `FFmpeg 선택`으로 **FFmpeg를 별도 연결**해야 합니다.
+- 영상·음성 변환은 `설정`에서 **FFmpeg를 별도 연결**해야 합니다.
 - PDF 문자 추출은 OCR을 지원하지 않습니다. GIF·TIFF는 첫 프레임을 사용합니다.
 - `창 닫기` 후에도 트레이에서 계속 실행합니다. 완전히 끝내려면 `프로그램 종료`를 누르세요.
 

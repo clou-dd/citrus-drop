@@ -6,10 +6,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use citrus_drop::app::Controller;
-use citrus_drop::app::ui::{Editor, Logic, State};
+use citrus_drop::app::ui::{Editor, Logic, Palette, State};
 use citrus_drop::models::available_operations;
 use citrus_drop::storage::Settings;
 use citrus_drop::wheel::{CENTER, Wheel};
+use slint::language::ColorScheme;
 use slint::{ComponentHandle, PhysicalSize, Timer};
 
 fn output(name: &str) -> PathBuf {
@@ -66,7 +67,7 @@ fn finish(controller: Rc<Controller>) {
         return;
     }
     after(200, move || {
-        capture(&controller, "conversion-complete.png");
+        capture(&controller, "dark-window.png");
         println!("{}", controller.window.global::<State>().get_status());
         slint::quit_event_loop().expect("quit");
     });
@@ -90,13 +91,13 @@ fn main() {
     state.set_gesture_supported(true);
     state.set_gesture_enabled(true);
     state.set_stays_in_tray(true);
+    controller.window.global::<Palette>().set_color_scheme(ColorScheme::Light);
     let window = controller.window.window();
     let scale: f32 = std::env::var("SLINT_SCALE_FACTOR").ok().and_then(|value| value.parse().ok()).unwrap_or(1.0);
-    window.set_size(PhysicalSize::new((760.0 * scale) as u32, (800.0 * scale) as u32));
+    window.set_size(PhysicalSize::new((960.0 * scale) as u32, (640.0 * scale) as u32));
     controller.window.show().expect("show");
     let running = controller.clone();
     after(400, move || {
-        capture(&running, "start.png");
         running.add_files(files.clone());
         running.window.global::<State>().set_selected_operation(6);
         running.window.global::<Logic>().invoke_operation_changed();
@@ -110,6 +111,7 @@ fn main() {
                 after(200, move || {
                     capture(&running, "image-editor.png");
                     running.window.global::<Editor>().set_open(false);
+                    running.window.global::<Palette>().set_color_scheme(ColorScheme::Dark);
                     running.execute(files, "pdf");
                     finish(running);
                 });

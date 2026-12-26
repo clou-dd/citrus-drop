@@ -1,0 +1,100 @@
+import { AboutSlint, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, ButtonKind, ChipGroup, Label, Section, Sheet } from "controls.slint";
+import { Logic, State } from "state.slint";
+
+export component AboutSheet inherits Sheet {
+    title: "Citrus Drop " + State.version;
+    sheet-width: 720px;
+    sheet-height: 640px;
+    closed => { State.about-open = false; }
+    focus-first => { licenses.focus(); }
+    focus-last => { close.focus(); }
+    Rectangle {
+        background: Theme.ground;
+        border-radius: 8px;
+        vertical-stretch: 1;
+        scroll := ScrollView {
+            content-width: self.visible-width;
+            content-height: text.preferred-height;
+            text := VerticalLayout {
+                x: 0px;
+                y: 0px;
+                width: scroll.visible-width;
+                padding: 16px;
+                padding-right: 24px;
+                Text { text: State.notices; color: Theme.muted; font-size: Theme.small; wrap: word-wrap; }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        // Slint 무료 라이선스의 표시 조건입니다. 삭제하지 마세요.
+        AboutSlint { width: 220px; height: 88px; horizontal-stretch: 0; }
+        Rectangle { }
+        VerticalLayout {
+            alignment: end;
+            HorizontalLayout {
+                spacing: 8px;
+                licenses := Button { text: "외부 라이선스 전문"; clicked => { Logic.open-licenses(); } }
+                close := Button { text: "닫기"; clicked => { State.about-open = false; } }
+            }
+        }
+    }
+    init => { close.focus(); }
+}
+
+export component SettingsSheet inherits Sheet {
+    title: "설정";
+    sheet-width: 560px;
+    closed => { State.settings-open = false; }
+    focus-first => { quality.focus(); }
+    focus-last => { close.focus(); }
+    Rectangle { height: 0px; }
+    Section { text: "JPG, WebP 품질"; }
+    quality := ChipGroup { label: "JPG, WebP 품질"; choices: State.qualities; current <=> State.quality; selected(index) => { Logic.pick-quality(index); } }
+    Rectangle { height: 4px; }
+    Section { text: "PDF를 이미지로 바꿀 때 해상도"; }
+    ChipGroup { label: "PDF 해상도"; choices: State.resolutions; current <=> State.resolution; selected(index) => { Logic.pick-resolution(index); } }
+    Rectangle { height: 4px; }
+    Section { text: "저장 위치"; }
+    HorizontalLayout {
+        spacing: 8px;
+        Label { text: State.output-folder == "" ? "원본과 같은 폴더에 저장합니다." : State.output-folder; vertical-alignment: center; horizontal-stretch: 1; }
+        Button { text: "폴더 선택"; clicked => { Logic.pick-folder(); } }
+        if State.output-folder != "" : Button { text: "원본 폴더에 저장"; clicked => { Logic.reset-folder(); } }
+    }
+    Rectangle { height: 4px; }
+    Section { text: "영상, 음성"; }
+    HorizontalLayout {
+        spacing: 12px;
+        Label {
+            text: State.ffmpeg-ready ? "FFmpeg가 연결되어 있습니다." : "변환하려면 FFmpeg 실행 파일을 연결하세요.";
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Button { text: "FFmpeg 선택"; clicked => { Logic.pick-ffmpeg(); } }
+    }
+    Rectangle { height: 4px; }
+    HorizontalLayout {
+        alignment: end;
+        close := Button { text: "닫기"; clicked => { State.settings-open = false; } }
+    }
+    init => { close.focus(); }
+}
+
+export component QuitSheet inherits Sheet {
+    title: "진행 중인 작업을 취소하고 종료할까요?";
+    closed => { State.quit-open = false; }
+    focus-first => { keep.focus(); }
+    focus-last => { leave.focus(); }
+    Label { text: "이미 완료된 결과와 원본 파일은 유지됩니다."; }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 8px;
+        padding-top: 8px;
+        keep := Button { text: "계속 작업"; clicked => { State.quit-open = false; } }
+        leave := Button { text: "취소하고 종료"; kind: ButtonKind.danger; clicked => { Logic.confirm-quit(); } }
+    }
+    init => { keep.focus(); }
+}
