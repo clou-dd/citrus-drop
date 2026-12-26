@@ -1,0 +1,396 @@
+//! 화면·트레이·작업 스레드의 연결 지점.
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use slint::{CloseRequestResponse, ComponentHandle, LogicalSize, Model, ModelRc, Timer, TimerMode, VecModel, WindowSize};
+
+use crate::jobs::{BatchResult, Event, run_batch};
+use crate::models::{Operation, available_operations, normalize_files};
+use crate::platform::{self, Shell, ShellEvent};
+use crate::resources::{NOTICES, save_licenses};
+use crate::storage::Settings;
+
+pub mod ui {
+    #![allow(clippy::all, clippy::pedantic)]
+    slint::include_modules!();
+}
+use ui::{Choice, FileItem, HistoryItem, Logic, MainWindow, State};
+
+const HISTORY_LIMIT: usize = 100;
+
+thread_local! {
+    static CURRENT: RefCell<Option<Rc<Controller>>> = const { RefCell::new(None) };
+}
+
+/// 다른 스레드와 OS 콜백은 이벤트 루프를 거쳐 이 함수로만 화면에 접근합니다.
+fn with_current(action: impl FnOnce(&Rc<Controller>)) {
+    if let Some(controller) = CURRENT.with_borrow(Clone::clone) {
+        action(&controller);
+    }
+}
+
+fn from_worker(action: impl FnOnce(&Rc<Controller>) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || with_current(action));
+}
+
+fn handle_shell(event: ShellEvent) {
+    with_current(|controller| match event {
+        ShellEvent::Reveal => controller.reveal(),
+        ShellEvent::Quit => controller.request_quit(),
+        ShellEvent::WindowDrag(active) => controller.state().set_drag_active(active),
+        ShellEvent::WindowDrop(files) => controller.add_files(files),
+        ShellEvent::WheelDrop(files, operation) => controller.execute(files, operation),
+    });
+}
+
+pub struct Controller {
+    pub window: MainWindow,
+    shell: Shell,
+    settings: RefCell<Settings>,
+    files: RefCell<Vec<PathBuf>>,
+    operations: RefCell<Vec<Operation>>,
+    history: Rc<VecModel<HistoryItem>>,
+    cancel: RefCell<Arc<AtomicBool>>,
+    exit_after_job: Cell<bool>,
+    timer: Timer,
+}
+
+impl Controller {
+    pub fn new(settings: Settings, tray: bool) -> Result<Rc<Self>, String> {
+        let window = MainWindow::new().map_err(|error| error.to_string())?;
+        let shell = Shell::new(tray, handle_shell)?;
+        let controller = Rc::new(Self {
+            window,
+            shell,
+            settings: RefCell::new(settings),
+            files: RefCell::default(),
+            operations: RefCell::default(),
+            history: Rc::default(),
+            cancel: RefCell::default(),
+            exit_after_job: Cell::new(false),
+            timer: Timer::default(),
+        });
+        controller.connect();
+        CURRENT.set(Some(controller.clone()));
+        Ok(controller)
+    }
+
+    /// 순환 참조로 남은 화면과 트레이를 정리합니다.
+    pub fn dispose() {
+        if let Some(controller) = CURRENT.take() {
+            controller.timer.stop();
+            controller.cancel.borrow().store(true, Ordering::Relaxed);
+            let _ = controller.window.hide();
+        }
+    }
+
+    fn state(&self) -> State<'_> {
+        self.window.global::<State>()
+    }
+
+    pub fn shell(&self) -> &Shell {
+        &self.shell
+    }
+
+    fn connect(self: &Rc<Self>) {
+        let state = self.state();
+        state.set_version(crate::VERSION.into());
+        state.set_history(ModelRc::from(self.history.clone()));
+        state.set_gesture_supported(Shell::GESTURE_SUPPORTED);
+        state.set_gesture_enabled(Shell::GESTURE_SUPPORTED);
+        let notices: Vec<String> = NOTICES.iter().map(|(name, text)| format!("[{name}]\n\n{}", text.trim())).collect();
+        state.set_notices(notices.join("\n\n\n").into());
+        self.refresh_tray();
+        self.refresh_ffmpeg();
+
+        let logic = self.window.global::<Logic>();
+        logic.on_add_files(|| with_current(Self::pick_files));
+        logic.on_clear_files(|| with_current(|this| this.set_files(Vec::new())));
+        logic.on_move_file(|direction| with_current(|this| this.move_selected(direction)));
+        logic.on_run(|| with_current(Self::submit));
+        logic.on_cancel(|| with_current(|this| this.cancel_job()));
+        logic.on_pick_ffmpeg(|| with_current(Self::pick_ffmpeg));
+        logic.on_open_licenses(|| {
+            with_current(|this| {
+                let result = save_licenses().map_err(|error| error.to_string()).and_then(|path| platform::open_file(&path));
+                if let Err(error) = result {
+                    this.set_status(&format!("라이선스 문서를 열지 못했습니다: {error}"));
+                }
+            });
+        });
+        logic.on_close_window(|| with_current(|this| this.close_window()));
+        logic.on_quit(|| with_current(|this| this.request_quit()));
+        logic.on_confirm_quit(|| with_current(|this| this.confirm_quit()));
+        self.window.window().on_close_requested(|| {
+            with_current(|this| this.close_window());
+            CloseRequestResponse::KeepWindowShown
+        });
+
+        // 배율이 높은 노트북에서도 창이 작업 표시줄 밖으로 나가지 않게 합니다.
+        if let Some(height) = platform::work_area_height() {
+            self.window.window().set_size(WindowSize::Logical(LogicalSize::new(760.0, (height - 48.0).clamp(560.0, 800.0))));
+        }
+        if Shell::GESTURE_SUPPORTED {
+            self.timer.start(TimerMode::Repeated, Duration::from_millis(25), || with_current(|this| this.poll()));
+        }
+    }
+
+    fn poll(&self) {
+        if self.window.window().is_visible() {
+            self.shell.attach(self.window.window());
+        }
+        self.shell.poll(self.state().get_gesture_enabled(), self.state().get_ffmpeg_ready());
+        if self.state().get_stays_in_tray() != self.shell.tray_available() {
+            self.refresh_tray();
+        }
+    }
+
+    fn refresh_tray(&self) {
+        self.state().set_stays_in_tray(self.shell.tray_available());
+    }
+
+    pub fn set_status(&self, message: &str) {
+        self.state().set_status(message.into());
+    }
+
+    pub fn reveal(&self) {
+        let _ = self.window.show();
+        self.window.window().set_minimized(false);
+        self.shell.attach(self.window.window());
+        self.shell.bring_to_front(self.window.window());
+    }
+
+    // ---- 파일과 형식 ----
+
+    pub fn files(&self) -> Vec<PathBuf> {
+        self.files.borrow().clone()
+    }
+
+    pub fn add_files(&self, added: Vec<PathBuf>) {
+        let before = self.files.borrow().len();
+        let combined = normalize_files(self.files().into_iter().chain(added.clone()));
+        if combined.len() == before && !added.is_empty() {
+            self.set_status("새로 추가할 파일이 없습니다. 폴더와 이미 있는 파일은 제외합니다.");
+        }
+        self.set_files(combined);
+    }
+
+    fn set_files(&self, files: Vec<PathBuf>) {
+        let items: Vec<FileItem> = files
+            .iter()
+            .map(|path| FileItem {
+                name: path.file_name().unwrap_or_default().to_string_lossy().as_ref().into(),
+                folder: path.parent().map(|folder| folder.display().to_string()).unwrap_or_default().into(),
+            })
+            .collect();
+        let state = self.state();
+        let last = files.len() as i32 - 1;
+        state.set_selected_file(state.get_selected_file().min(last));
+        state.set_files(ModelRc::new(VecModel::from(items)));
+        *self.files.borrow_mut() = files;
+        self.refresh_operations();
+    }
+
+    /// 가능하면 전에 고른 형식을 유지합니다.
+    fn refresh_operations(&self) {
+        let previous = self.selected_operation();
+        let operations = available_operations(&self.files.borrow(), self.settings.borrow().ffmpeg().is_some());
+        let selected = operations.iter().position(|item| Some(item.id) == previous).unwrap_or(0);
+        let choices: Vec<Choice> = operations
+            .iter()
+            .map(|item| Choice { label: item.label.into(), description: item.description.into() })
+            .collect();
+        let state = self.state();
+        state.set_operations(ModelRc::new(VecModel::from(choices)));
+        state.set_selected_operation(if operations.is_empty() { -1 } else { selected as i32 });
+        state.set_operation_hint("결과는 원본과 같은 폴더에 저장하고, 이름이 겹치면 번호를 붙입니다.".into());
+        *self.operations.borrow_mut() = operations;
+    }
+
+    pub fn selected_operation(&self) -> Option<&'static str> {
+        let index = usize::try_from(self.state().get_selected_operation()).ok()?;
+        self.operations.borrow().get(index).map(|item| item.id)
+    }
+
+    fn move_selected(self: &Rc<Self>, direction: i32) {
+        let index = self.state().get_selected_file();
+        let destination = index + direction;
+        let mut files = self.files();
+        if index < 0 || destination < 0 || destination as usize >= files.len() {
+            return;
+        }
+        files.swap(index as usize, destination as usize);
+        self.set_files(files);
+        self.state().set_selected_file(destination);
+    }
+
+    fn pick_files(self: &Rc<Self>) {
+        let dialog =
+            rfd::AsyncFileDialog::new().set_title("변환할 파일 선택").set_parent(&self.window.window().window_handle());
+        let _ = slint::spawn_local(async move {
+            if let Some(files) = dialog.pick_files().await {
+                with_current(|this| this.add_files(files.iter().map(|file| file.path().to_path_buf()).collect()));
+            }
+        });
+    }
+
+    fn pick_ffmpeg(self: &Rc<Self>) {
+        let mut dialog = rfd::AsyncFileDialog::new()
+            .set_title("사용할 FFmpeg 실행 파일 선택")
+            .set_parent(&self.window.window().window_handle());
+        if cfg!(windows) {
+            dialog = dialog.add_filter("FFmpeg", &["exe"]);
+        }
+        let _ = slint::spawn_local(async move {
+            let Some(file) = dialog.pick_file().await else { return };
+            with_current(|this| {
+                let saved = this.settings.borrow_mut().save_ffmpeg(file.path());
+                match saved {
+                    Ok(()) => this.refresh_ffmpeg(),
+                    Err(error) => this.set_status(&format!("설정을 저장하지 못했습니다: {error}")),
+                }
+            });
+        });
+    }
+
+    fn refresh_ffmpeg(&self) {
+        self.state().set_ffmpeg_ready(self.settings.borrow().ffmpeg().is_some());
+        self.refresh_operations();
+    }
+
+    // ---- 작업 ----
+
+    fn submit(self: &Rc<Self>) {
+        if let Some(operation) = self.selected_operation() {
+            self.execute(self.files(), operation);
+        }
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.state().get_busy()
+    }
+
+    pub fn execute(self: &Rc<Self>, files: Vec<PathBuf>, operation: &'static str) {
+        if self.is_busy() {
+            self.reveal();
+            self.set_status("다른 작업이 진행 중입니다. 완료하거나 취소한 뒤 실행해 주세요.");
+            return;
+        }
+        if operation == "path" {
+            self.copy_paths(&files);
+            return;
+        }
+        let ffmpeg = self.settings.borrow().ffmpeg();
+        let cancel = Arc::new(AtomicBool::new(false));
+        *self.cancel.borrow_mut() = cancel.clone();
+        self.state().set_busy(true);
+        self.state().set_cancelling(false);
+        self.set_status("작업을 시작합니다. 원본 파일은 유지됩니다.");
+        std::thread::spawn(move || {
+            let report = |event| from_worker(move |this| this.report(event));
+            let work = || run_batch(&files, operation, ffmpeg.as_deref(), &cancel, &report);
+            // 예상하지 못한 오류가 나도 화면이 '변환 중'에 멈추지 않게 합니다.
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| {
+                report(Event::Entry {
+                    message: "변환 중 예상하지 못한 오류가 발생했습니다.".into(), failed: true
+                });
+                BatchResult { failed: 1, ..BatchResult::default() }
+            });
+            from_worker(move |this| this.job_completed(&result));
+        });
+    }
+
+    fn copy_paths(&self, files: &[PathBuf]) {
+        let text = files.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join("\n");
+        match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(text)) {
+            Ok(()) => {
+                self.add_history(&format!("파일 {}개의 경로 복사", files.len()), false);
+                self.set_status("클립보드에 전체 파일 경로를 복사했습니다.");
+            }
+            Err(error) => self.set_status(&format!("클립보드에 복사하지 못했습니다: {error}")),
+        }
+    }
+
+    fn report(&self, event: Event) {
+        match event {
+            Event::Progress(message) if !self.state().get_cancelling() => self.set_status(&message),
+            Event::Progress(_) => {}
+            Event::Entry { message, failed } => self.add_history(&message, failed),
+        }
+    }
+
+    pub fn add_history(&self, message: &str, failed: bool) {
+        let time = chrono::Local::now().format("%H:%M:%S").to_string();
+        self.history.insert(0, HistoryItem { time: time.into(), message: message.into(), failed });
+        while self.history.row_count() > HISTORY_LIMIT {
+            self.history.remove(HISTORY_LIMIT);
+        }
+    }
+
+    fn job_completed(&self, result: &BatchResult) {
+        let state = self.state();
+        state.set_busy(false);
+        state.set_cancelling(false);
+        let mut message = format!(
+            "{}: {}건 성공, {}건 실패",
+            if result.cancelled { "취소됨" } else { "완료" },
+            result.succeeded,
+            result.failed
+        );
+        if result.cancelled {
+            message += ". 이미 완료된 결과는 유지됩니다.";
+        }
+        self.set_status(&message);
+        self.shell.notify(&message);
+        if self.exit_after_job.get() {
+            self.exit();
+        } else if result.failed > 0 {
+            self.reveal();
+        }
+    }
+
+    pub fn cancel_job(&self) {
+        self.cancel.borrow().store(true, Ordering::Relaxed);
+        self.state().set_cancelling(true);
+        self.set_status("작업을 취소하는 중입니다. 이미지나 PDF 처리 중에는 잠시 걸릴 수 있습니다.");
+    }
+
+    // ---- 창과 종료 ----
+
+    fn close_window(&self) {
+        if self.shell.tray_available() {
+            let _ = self.window.hide();
+        } else {
+            self.request_quit();
+        }
+    }
+
+    pub fn request_quit(&self) {
+        if self.is_busy() {
+            self.reveal();
+            self.state().set_about_open(false);
+            self.state().set_quit_open(true);
+        } else {
+            self.exit();
+        }
+    }
+
+    pub fn confirm_quit(&self) {
+        self.state().set_quit_open(false);
+        // 확인 창이 열려 있는 동안 작업이 끝났으면 기다릴 필요가 없습니다.
+        if self.is_busy() {
+            self.exit_after_job.set(true);
+            self.cancel_job();
+        } else {
+            self.exit();
+        }
+    }
+
+    fn exit(&self) {
+        let _ = slint::quit_event_loop();
+    }
+}

@@ -5,10 +5,8 @@ the SIL Open Font License 1.1. See [OFL.txt](OFL.txt) for the complete copyright
 notice and license. The font itself is not modified, renamed, or subsetted.
 It is loaded only for this application and is not installed as a system font.
 
-`Setup.cmd` and the Windows build workflow run `tools/fetch_fonts.py` to download
-Regular, SemiBold and Bold OTF files from the official repository. These static
-faces keep font weight selection consistent across Qt's Windows and Linux backends.
-The script pins upstream commit `5c41199ea0024a9e0b2cb31735265056e5472d76`
+`cargo xtask fetch` downloads Regular, SemiBold and Bold OTF files from the
+official repository. It pins upstream commit `5c41199ea0024a9e0b2cb31735265056e5472d76`
 and verifies SHA-256:
 
 ```

@@ -1,0 +1,307 @@
+import { Theme } from "theme.slint";
+
+// 포커스 테두리는 항상 2px을 차지해 배치가 움직이지 않습니다. 클릭으로는 포커스를 받지 않습니다.
+
+export enum ButtonKind { normal, quiet, danger, primary }
+
+export component Label inherits Text {
+    color: Theme.muted;
+    font-size: Theme.body;
+    wrap: word-wrap;
+}
+
+export component Section inherits Text {
+    color: Theme.text;
+    font-size: Theme.strong;
+    font-weight: 600;
+    vertical-alignment: center;
+}
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <string> description;
+    in property <bool> enabled: true;
+    in property <ButtonKind> kind: ButtonKind.normal;
+    callback clicked();
+
+    property <bool> flat: root.kind == ButtonKind.quiet || root.kind == ButtonKind.danger;
+    property <bool> primary: root.kind == ButtonKind.primary;
+
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-description: root.description;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+
+    forward-focus: scope;
+    height: root.primary ? 44px : 34px;
+    horizontal-stretch: 0;
+    min-width: content.min-width;
+    border-radius: 8px;
+    border-width: 2px;
+    border-color: scope.has-focus ? (root.primary ? Theme.text : Theme.citrus) : root.background;
+    background: Theme.raised;
+    animate background { duration: 100ms; }
+
+    states [
+        disabled when !root.enabled : {
+            background: root.flat ? transparent : Theme.raised;
+            label.color: Theme.disabled;
+        }
+        pressed when touch.pressed : {
+            background: root.primary ? Theme.citrus-press : root.kind == ButtonKind.danger ? Theme.danger-press : Theme.raised-press;
+            label.color: root.primary ? Theme.on-citrus : Theme.text;
+        }
+        hover when touch.has-hover : {
+            background: root.primary ? Theme.citrus-hover : root.kind == ButtonKind.danger ? Theme.danger-hover : root.flat ? Theme.raised : Theme.raised-hover;
+            label.color: root.primary ? Theme.on-citrus : Theme.text;
+        }
+        normal when true : {
+            background: root.primary ? Theme.citrus : root.flat ? transparent : Theme.raised;
+            label.color: root.primary ? Theme.on-citrus : root.flat ? Theme.muted : Theme.text;
+        }
+    ]
+
+    content := HorizontalLayout {
+        padding-left: root.primary ? 24px : 14px;
+        padding-right: self.padding-left;
+        label := Text {
+            text: root.text;
+            font-size: root.primary ? Theme.strong : Theme.body;
+            font-weight: root.primary ? 700 : 400;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    scope := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        width: 0px;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+export component CheckBox inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in-out property <bool> checked;
+    callback toggled();
+
+    function toggle() {
+        if (root.enabled) {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.toggle(); }
+
+    forward-focus: scope;
+    height: 32px;
+    horizontal-stretch: 0;
+    border-radius: 8px;
+    border-width: 2px;
+    border-color: scope.has-focus ? Theme.citrus : transparent;
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 8px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 4px;
+                border-width: 2px;
+                border-color: !root.enabled ? Theme.raised : root.checked || touch.has-hover ? Theme.citrus : Theme.line;
+                background: root.checked && root.enabled ? Theme.citrus : Theme.surface;
+                if root.checked : Path {
+                    width: 10px;
+                    height: 8px;
+                    stroke: root.enabled ? Theme.on-citrus : Theme.disabled;
+                    stroke-width: 2px;
+                    stroke-line-cap: round;
+                    viewbox-width: 10;
+                    viewbox-height: 8;
+                    commands: "M 1 4 L 4 7 L 9 1";
+                }
+            }
+        }
+        Text {
+            text: root.text;
+            color: root.enabled ? Theme.text : Theme.disabled;
+            font-size: Theme.body;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.toggle(); }
+    }
+
+    scope := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        width: 0px;
+        key-pressed(event) => {
+            if (event.text == " ") {
+                root.toggle();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <string> description;
+    in property <bool> selected;
+    in property <bool> focused;
+    in property <int> index;
+    in property <int> count;
+    callback clicked();
+
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-description: root.description;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-item-index: root.index;
+    accessible-item-count: root.count;
+    accessible-action-default => { root.clicked(); }
+
+    height: 36px;
+    width: content.preferred-width;
+    border-radius: 18px;
+    border-width: 2px;
+    border-color: root.selected ? (root.focused ? Theme.text : Theme.citrus) : root.background;
+    background: root.selected ? Theme.citrus : touch.has-hover ? Theme.raised-hover : Theme.raised;
+    animate background { duration: 100ms; }
+
+    content := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        Text {
+            text: root.text;
+            color: root.selected ? Theme.on-citrus : Theme.text;
+            font-size: Theme.body;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export struct Choice { label: string, description: string }
+
+// 하나만 고르는 칩 모음입니다. 탭으로 한 번 들어와 화살표로 고릅니다.
+export component ChipGroup inherits Rectangle {
+    in property <string> label;
+    in property <[Choice]> choices;
+    in-out property <int> current;
+    callback selected(int);
+
+    function select(index: int) {
+        if (index >= 0 && index < root.choices.length && index != root.current) {
+            root.current = index;
+            root.selected(index);
+        }
+    }
+
+    accessible-role: radio-group;
+    accessible-label: root.label;
+    forward-focus: scope;
+
+    scope := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.RightArrow || event.text == Key.DownArrow) {
+                root.select(root.current + 1);
+                return accept;
+            }
+            if (event.text == Key.LeftArrow || event.text == Key.UpArrow) {
+                root.select(root.current - 1);
+                return accept;
+            }
+            reject
+        }
+        FlexboxLayout {
+            spacing: 8px;
+            for choice[position] in root.choices : Chip {
+                text: choice.label;
+                description: choice.description;
+                selected: position == root.current;
+                focused: scope.has-focus;
+                index: position;
+                count: root.choices.length;
+                clicked => { root.select(position); }
+            }
+        }
+    }
+}
+
+// 확인 창과 정보 창의 공통 틀입니다. 뒤 화면의 입력을 막고 Esc로 닫습니다.
+export component Sheet inherits Rectangle {
+    in property <length> sheet-width: 420px;
+    in property <length> sheet-height: 0px;
+    in property <string> title;
+    callback closed();
+
+    background: Theme.scrim;
+    TouchArea { }
+    accessible-role: groupbox;
+    accessible-label: root.title;
+
+    FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.closed();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            width: min(root.sheet-width, root.width - 48px);
+            height: root.sheet-height > 0px ? min(root.sheet-height, root.height - 48px) : content.preferred-height;
+            background: Theme.surface;
+            border-radius: 16px;
+            content := VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                Text {
+                    text: root.title;
+                    color: Theme.text;
+                    font-size: Theme.subheading;
+                    font-weight: 600;
+                }
+                @children
+            }
+        }
+    }
+}

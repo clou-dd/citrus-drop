@@ -2,8 +2,8 @@
 
 - Project creator and maintainer: [clou-dd](https://github.com/clou-dd)
 - Official source repository: https://github.com/clou-dd/citrus-drop
-- Development assistance: OpenAI Codex was used for code generation, changes,
-  and verification during development.
+- Development assistance: OpenAI Codex and Claude Code were used for code
+  generation, changes, and verification during development.
 
 Citrus Drop is a project initiated and maintained by clou-dd with AI assistance.
 

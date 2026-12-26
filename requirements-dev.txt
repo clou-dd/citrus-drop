@@ -1,4 +1,0 @@
--r requirements.txt
-pytest==9.1.1
-pypdf==7.4.2
-PyInstaller==6.22.3

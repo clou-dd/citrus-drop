@@ -1,0 +1,90 @@
+//! 실제 화면과 변환 결과를 README용으로 캡처합니다.
+//!
+//! `cargo run --example screenshots` (화면이 없는 Linux에서는 `xvfb-run -a`를 앞에 붙이세요)
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use citrus_drop::app::Controller;
+use citrus_drop::app::ui::State;
+use citrus_drop::models::available_operations;
+use citrus_drop::storage::Settings;
+use citrus_drop::wheel::{CENTER, Wheel};
+use slint::{ComponentHandle, PhysicalSize, Timer};
+
+fn output(name: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/screenshots");
+    std::fs::create_dir_all(&folder).expect("docs/screenshots");
+    folder.join(name)
+}
+
+fn capture(controller: &Controller, name: &str) {
+    let image = controller.window.window().take_snapshot().expect("snapshot");
+    image::save_buffer(output(name), image.as_bytes(), image.width(), image.height(), image::ExtendedColorType::Rgba8)
+        .expect("save");
+}
+
+fn wheel(files: Vec<PathBuf>) {
+    let operations = available_operations(&files, false);
+    let index = operations.iter().position(|item| item.id == "pdf").expect("pdf");
+    let angle = index as f32 / operations.len() as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+    let mut wheel = Wheel { files, operations, entered: true, hover: None };
+    wheel.point_at(CENTER + 121.0 * angle.cos(), CENTER + 121.0 * angle.sin());
+    wheel.render(2.0).save_png(output("radial-menu.png")).expect("save");
+}
+
+/// 화면이 갱신될 시간을 두고 다음 단계로 넘어갑니다.
+fn after(milliseconds: u64, action: impl FnOnce() + 'static) {
+    Timer::single_shot(Duration::from_millis(milliseconds), action);
+}
+
+fn finish(controller: Rc<Controller>) {
+    if controller.is_busy() {
+        after(50, move || finish(controller));
+        return;
+    }
+    after(200, move || {
+        capture(&controller, "conversion-complete.png");
+        println!("{}", controller.window.global::<State>().get_status());
+        slint::quit_event_loop().expect("quit");
+    });
+}
+
+fn main() {
+    let folder = tempfile::Builder::new().prefix("CitrusDrop-").tempdir().expect("tempdir");
+    let logo = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/logo.png");
+    let files: Vec<PathBuf> = ["여름 휴가 01.png", "여름 휴가 02.png", "여름 휴가 03.png"]
+        .iter()
+        .map(|name| {
+            let path = folder.path().join(name);
+            std::fs::copy(&logo, &path).expect("sample");
+            path
+        })
+        .collect();
+    wheel(files.clone());
+
+    let controller = Controller::new(Settings::load(folder.path().join("settings")), false).expect("controller");
+    let state = controller.window.global::<State>();
+    // Windows에서 보이는 화면으로 캡처합니다.
+    state.set_gesture_supported(true);
+    state.set_gesture_enabled(true);
+    state.set_stays_in_tray(true);
+    let window = controller.window.window();
+    let scale: f32 = std::env::var("SLINT_SCALE_FACTOR").ok().and_then(|value| value.parse().ok()).unwrap_or(1.0);
+    window.set_size(PhysicalSize::new((760.0 * scale) as u32, (800.0 * scale) as u32));
+    controller.window.show().expect("show");
+    let running = controller.clone();
+    after(400, move || {
+        capture(&running, "start.png");
+        running.add_files(files.clone());
+        running.window.global::<State>().set_selected_operation(6);
+        after(300, move || {
+            capture(&running, "main-window.png");
+            running.execute(files, "pdf");
+            finish(running);
+        });
+    });
+    slint::run_event_loop_until_quit().expect("event loop");
+    drop(controller);
+    Controller::dispose();
+}
