@@ -203,6 +203,38 @@ fn window_behaviour() {
     press(&controller, "닫기");
     assert!(!state.get_about_open());
 
+    // PDF에서는 페이지 범위를 받고, 잘못 입력하면 실행하지 않습니다.
+    press(&controller, "비우기");
+    assert!(!state.get_pages_visible());
+    let document = |index: usize| {
+        controller.execute(files.clone(), "pdf");
+        wait_idle(&controller);
+        let output = PathBuf::from(history.row_data(0).unwrap().message.as_str());
+        let path = folder.path().join(format!("문서{index}.pdf"));
+        std::fs::rename(output, &path).unwrap();
+        path
+    };
+    controller.add_files(vec![document(1), document(2)]);
+    assert!(find(&controller, "이미지 편집").is_some() && !enabled(&controller, "이미지 편집"));
+    press(&controller, "PDF 분할");
+    let field = find(&controller, "페이지 범위").unwrap();
+    field.set_accessible_value("2-1");
+    press(&controller, "변환 실행");
+    assert!(!controller.is_busy() && state.get_status().contains("이해할 수 없습니다"));
+    field.set_accessible_value("1-2");
+    press(&controller, "변환 실행");
+    wait_idle(&controller);
+    assert_eq!(state.get_status(), "완료: 2건 성공, 0건 실패");
+    assert!(folder.path().join("문서2_split/page-1-2.pdf").is_file());
+    press(&controller, "PDF 합치기");
+    assert!(find(&controller, "페이지 범위").is_none());
+    press(&controller, "변환 실행");
+    wait_idle(&controller);
+    assert!(history.row_data(0).unwrap().message.contains("Citrus_merged_"));
+    press(&controller, "비우기");
+    assert!(state.get_pages().is_empty());
+    controller.add_files(files.clone());
+
     // 작업 중 종료는 먼저 확인합니다. 계속을 고르면 작업을 유지합니다.
     controller.execute(files.clone(), "pdf");
     press(&controller, "프로그램 종료");

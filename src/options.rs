@@ -20,11 +20,13 @@ pub struct Options {
     pub folder: Option<PathBuf>,
     /// 이미지별 편집. 기본 창의 작업에만 사용하고 저장하지 않습니다.
     pub edits: HashMap<PathBuf, Edit>,
+    /// 처리할 PDF 페이지 범위. 비어 있으면 전체이며 저장하지 않습니다.
+    pub pages: String,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { quality: 90, dpi: 150, folder: None, edits: HashMap::new() }
+        Self { quality: 90, dpi: 150, folder: None, edits: HashMap::new(), pages: String::new() }
     }
 }
 

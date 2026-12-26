@@ -6,7 +6,7 @@ use crate::convert::{convert_image, convert_media, create_archive};
 use crate::error::{Error, Result, check_cancel};
 use crate::models::{FileKind, available_operations, file_kind};
 use crate::options::Options;
-use crate::pdf::{convert_pdf, images_to_pdf};
+use crate::pdf::{convert_pdf, images_to_pdf, merge_pdfs, split_pdf};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BatchResult {
@@ -68,6 +68,7 @@ fn run(
     check_cancel(cancel)?;
     match operation {
         "zip" => completed(create_archive(files, options, cancel)?),
+        "pdf_merge" => completed(merge_pdfs(files, options, cancel, &page_progress)?),
         "pdf" => completed(images_to_pdf(files, options, cancel, &page_progress)?),
         _ => {
             let mut failures = 0;
@@ -76,6 +77,7 @@ fn run(
                 let output = check_cancel(cancel).and_then(|()| {
                     report(Event::Progress(format!("{} / {}  {name}", index + 1, files.len())));
                     match file_kind(input) {
+                        FileKind::Pdf if operation == "pdf_split" => split_pdf(input, options, cancel, &page_progress),
                         FileKind::Pdf => convert_pdf(input, operation, options, cancel, &page_progress),
                         FileKind::Image => convert_image(input, operation, options, cancel),
                         _ => convert_media(input, operation, ffmpeg, options, cancel),

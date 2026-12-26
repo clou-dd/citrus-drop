@@ -4,9 +4,9 @@
 
 **파일을 끌고 Shift를 누르면, 원하는 형식으로 변환됩니다.**
 
-> **v0.6.0 · Pre-release**: 기능을 추가하고 다듬는 개발 중 버전입니다.
+> **v0.7.0 · Pre-release**: 기능을 추가하고 다듬는 개발 중 버전입니다.
 
-**[Windows EXE 다운로드](https://github.com/clou-dd/citrus-drop/releases/download/v0.6.0/CitrusDrop.exe)** · [릴리스 안내](https://github.com/clou-dd/citrus-drop/releases/tag/v0.6.0)
+**[Windows EXE 다운로드](https://github.com/clou-dd/citrus-drop/releases/download/v0.7.0/CitrusDrop.exe)** · [릴리스 안내](https://github.com/clou-dd/citrus-drop/releases/tag/v0.7.0)
 
 Windows 10/11 64비트에서 다운로드한 `CitrusDrop.exe`를 실행하세요. 파일은 서버에 업로드하지 않고 PC에서 처리합니다.
 
@@ -24,22 +24,24 @@ Windows 10/11 64비트에서 다운로드한 `CitrusDrop.exe`를 실행하세요
 
 [사용 안내 영상 보기](docs/demo/citrus-drop-guide.mp4) (v0.3.3 화면)
 
+## 이미지 편집
+
+목록의 이미지를 두 번 클릭하면 회전·뒤집기·자르기·크기 줄이기를 할 수 있습니다. 원본은 바꾸지 않고 변환할 때 적용합니다.
+
+<img src="docs/screenshots/image-editor.png" alt="자를 영역과 크기를 고르는 이미지 편집 화면" width="560">
+
 ## 지원 기능
 
 | 파일 | 할 수 있는 작업 |
 | --- | --- |
 | 이미지 | PNG·JPG·BMP·TIFF·GIF·WebP 변환, PDF 만들기, 회전·뒤집기·자르기·크기 줄이기 |
-| PDF | 페이지를 PNG·JPG로 저장, 문자만 TXT로 추출 |
+| PDF | 합치기, 분할, 페이지를 PNG·JPG로 저장, 문자만 TXT로 추출 |
 | 영상·음성 | MP4·WebM, MP3·WAV·FLAC·OGG 등으로 변환 |
 | 일반 파일 | ZIP 압축, 전체 경로 복사 |
 
 - 영상·음성 변환은 `FFmpeg 선택`으로 **FFmpeg를 별도 연결**해야 합니다.
 - PDF 문자 추출은 OCR을 지원하지 않습니다. GIF·TIFF는 첫 프레임을 사용합니다.
 - `창 닫기` 후에도 트레이에서 계속 실행합니다. 완전히 끝내려면 `프로그램 종료`를 누르세요.
-
-## 앞으로 추가할 기능
-
-PDF 합치기·분할을 추가하고 있습니다.
 
 [상세 사용 안내](docs/USAGE.md) · [변경 내역](docs/CHANGELOG.md) · [개발자 안내](docs/DEVELOPMENT.md) · [문제 제보](https://github.com/clou-dd/citrus-drop/issues)
 

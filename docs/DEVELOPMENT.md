@@ -30,6 +30,7 @@ Linux에서도 화면과 변환을 개발·테스트할 수 있습니다. 전역
 | `src/edit.rs` | 이미지 회전·뒤집기·자르기·크기 변경 |
 | `src/options.rs` | 품질·해상도·저장 위치 |
 | `src/convert.rs`, `src/pdf.rs` | 이미지·FFmpeg·ZIP, PDF 처리 |
+| `src/pages.rs` | 입력한 페이지 범위 해석 |
 | `src/jobs.rs` | 일괄 처리·취소·작업 기록 |
 | `src/storage.rs` | 결과 이름 충돌 방지·설정·임시 파일 |
 | `src/resources.rs`, `build.rs` | 실행 파일에 포함하는 PDFium·폰트·고지 |

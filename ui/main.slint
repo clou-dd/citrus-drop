@@ -41,6 +41,8 @@ export global State {
     in property <[Choice]> operations;
     in-out property <int> selected-operation: -1;
     in property <string> operation-hint;
+    in property <bool> pages-visible;
+    in-out property <string> pages;
     in property <[HistoryItem]> history;
     in property <string> status: "준비되었습니다. 파일은 서버로 업로드되지 않습니다.";
     in property <bool> busy;
@@ -379,6 +381,11 @@ component Body inherits VerticalLayout {
         Rectangle { height: 8px; }
         Section { text: "출력 형식"; }
         ChipGroup { label: "출력 형식"; choices: State.operations; current <=> State.selected-operation; selected => { Logic.operation-changed(); } }
+        if State.pages-visible : HorizontalLayout {
+            spacing: 12px;
+            Section { text: "페이지"; horizontal-stretch: 0; }
+            Field { label: "페이지 범위"; placeholder: "전체. 일부만 고르려면 1-3, 5, 8- 처럼 입력"; horizontal-stretch: 1; text <=> State.pages; }
+        }
         Label { text: State.operation-hint; }
     }
 

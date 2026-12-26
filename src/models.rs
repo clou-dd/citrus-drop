@@ -32,10 +32,12 @@ const IMAGE: &[Operation] = &[
     operation("pdf", "PDF 만들기", "목록 순서대로 하나의 PDF"),
 ];
 const PDF: &[Operation] = &[
-    operation("pdf_png", "PNG", "모든 페이지를 이미지로"),
-    operation("pdf_jpg", "JPG", "모든 페이지를 이미지로"),
+    operation("pdf_png", "PNG", "페이지를 이미지로"),
+    operation("pdf_jpg", "JPG", "페이지를 이미지로"),
     operation("pdf_txt", "TXT", "문자 추출, OCR 제외"),
+    operation("pdf_split", "PDF 분할", "여러 PDF로 나누기"),
 ];
+const PDFS: &[Operation] = &[operation("pdf_merge", "PDF 합치기", "목록 순서대로 하나의 PDF")];
 const VIDEO: &[Operation] = &[operation("mp4", "MP4", "H.264 / AAC"), operation("webm", "WebM", "VP9 / Opus")];
 const AUDIO: &[Operation] = &[
     operation("mp3", "MP3", "오디오 변환, 추출"),
@@ -80,6 +82,7 @@ pub fn available_operations(files: &[PathBuf], has_ffmpeg: bool) -> Vec<Operatio
     let specific: &[&[Operation]] = match kind {
         _ if files.iter().any(|path| file_kind(path) != kind) => &[],
         FileKind::Image => &[IMAGE],
+        FileKind::Pdf if files.len() > 1 => &[PDF, PDFS],
         FileKind::Pdf => &[PDF],
         FileKind::Video if has_ffmpeg => &[VIDEO, AUDIO],
         FileKind::Audio if has_ffmpeg => &[AUDIO],

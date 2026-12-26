@@ -11,7 +11,7 @@ use citrus_drop::error::Error;
 use citrus_drop::jobs::{BatchResult, Event, run_batch};
 use citrus_drop::models::{available_operations, normalize_files};
 use citrus_drop::options::Options;
-use citrus_drop::pdf::{convert_pdf, images_to_pdf};
+use citrus_drop::pdf::{convert_pdf, images_to_pdf, merge_pdfs, split_pdf};
 use image::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
@@ -419,4 +419,87 @@ fn edits_apply_to_images_and_pdfs_but_never_to_the_original() {
     let page = load_image(&pages.join("page-1.png")).unwrap();
     assert!(page.height() > page.width());
     assert_eq!(fs::read(&source).unwrap(), original);
+}
+
+/// 페이지마다 색이 다른 PDF를 만듭니다.
+fn colored_pdf(folder: &Path, name: &str, colors: &[[u8; 3]]) -> PathBuf {
+    let images: Vec<_> = (0..colors.len())
+        .map(|index| {
+            let path = folder.join(format!("{name}-{index}.png"));
+            image::RgbImage::from_pixel(20, 30, image::Rgb(colors[index])).save(&path).unwrap();
+            path
+        })
+        .collect();
+    let document = images_to_pdf(&images, &options(), &RUN, &quiet).unwrap();
+    images.iter().for_each(|path| fs::remove_file(path).unwrap());
+    let path = folder.join(format!("{name}.pdf"));
+    fs::rename(document, &path).unwrap();
+    path
+}
+
+/// 각 페이지 가운데의 색.
+fn page_colors(document: &Path) -> Vec<[u8; 3]> {
+    let pages = convert_pdf(document, "pdf_png", &options(), &RUN, &quiet).unwrap();
+    let colors = names(&pages)
+        .iter()
+        .map(|name| {
+            let image = load_image(&pages.join(name)).unwrap();
+            let pixel = image.get_pixel(image.width() / 2, image.height() / 2);
+            [pixel[0], pixel[1], pixel[2]]
+        })
+        .collect();
+    fs::remove_dir_all(pages).unwrap();
+    colors
+}
+
+const RED: [u8; 3] = [255, 0, 0];
+const GREEN: [u8; 3] = [0, 255, 0];
+const BLUE: [u8; 3] = [0, 0, 255];
+
+#[test]
+fn pdfs_are_merged_in_order_and_split_by_range() {
+    let folder = folder();
+    let first = colored_pdf(folder.path(), "첫째", &[RED, GREEN]);
+    let second = colored_pdf(folder.path(), "둘째", &[BLUE]);
+    let originals = [fs::read(&first).unwrap(), fs::read(&second).unwrap()];
+    let merged = merge_pdfs(&[second.clone(), first.clone(), second.clone()], &options(), &RUN, &quiet).unwrap();
+    assert!(merged.file_name().unwrap().to_str().unwrap().starts_with("Citrus_merged_"));
+    assert_eq!(page_colors(&merged), [BLUE, RED, GREEN, BLUE]);
+
+    let single = split_pdf(&merged, &options(), &RUN, &quiet).unwrap();
+    assert_eq!(names(&single), ["page-1.pdf", "page-2.pdf", "page-3.pdf", "page-4.pdf"]);
+    assert_eq!(page_colors(&single.join("page-3.pdf")), [GREEN]);
+
+    let ranges = Options { pages: "2-3, 4".into(), ..options() };
+    let parts = split_pdf(&merged, &ranges, &RUN, &quiet).unwrap();
+    assert_ne!(parts, single);
+    assert_eq!(names(&parts), ["page-2-3.pdf", "page-4.pdf"]);
+    assert_eq!(page_colors(&parts.join("page-2-3.pdf")), [RED, GREEN]);
+
+    // 이미지와 문자도 고른 페이지만 처리합니다.
+    let images = convert_pdf(&merged, "pdf_jpg", &ranges, &RUN, &quiet).unwrap();
+    assert_eq!(names(&images), ["page-2.jpg", "page-3.jpg", "page-4.jpg"]);
+    assert_eq!([fs::read(&first).unwrap(), fs::read(&second).unwrap()], originals);
+}
+
+#[test]
+fn merging_and_splitting_keep_text_and_explain_failures() {
+    let folder = folder();
+    let source = fixture(folder.path(), "text.pdf");
+    let text = |path: &Path| fs::read_to_string(convert_pdf(path, "pdf_txt", &options(), &RUN, &quiet).unwrap()).unwrap();
+    let whole = text(&source);
+    let merged = merge_pdfs(&[source.clone(), source.clone()], &options(), &RUN, &quiet).unwrap();
+    assert_eq!(text(&merged), format!("{whole}\n\u{c}\n{whole}"));
+
+    let before = names(folder.path());
+    let locked = fixture(folder.path(), "encrypted.pdf");
+    let error = merge_pdfs(&[source.clone(), locked], &options(), &RUN, &quiet).unwrap_err().to_string();
+    assert!(error.starts_with("encrypted.pdf: ") && error.contains("암호"), "{error}");
+    let beyond = Options { pages: "1-99".into(), ..options() };
+    assert!(split_pdf(&source, &beyond, &RUN, &quiet).unwrap_err().to_string().contains("페이지까지"));
+    let cancel = AtomicBool::new(false);
+    let stop = |_: usize, _: usize| cancel.store(true, Ordering::Relaxed);
+    assert!(matches!(split_pdf(&source, &options(), &cancel, &stop), Err(Error::Cancelled)));
+    fs::remove_file(folder.path().join("encrypted.pdf")).unwrap();
+    assert_eq!(names(folder.path()), before);
 }

@@ -18,6 +18,7 @@ use crate::edit::{Edit, MAX_EDGE};
 use crate::jobs::{BatchResult, Event, run_batch};
 use crate::models::{FileKind, Operation, available_operations, file_kind, normalize_files};
 use crate::options::{Options, QUALITIES, RESOLUTIONS};
+use crate::pages;
 use crate::platform::{self, Shell, ShellEvent};
 use crate::resources::{NOTICES, save_licenses};
 use crate::storage::Settings;
@@ -60,6 +61,10 @@ fn parse_edge(text: &str) -> Option<Option<u32>> {
         "" => Some(None),
         text => text.parse().ok().filter(|edge| (1..=MAX_EDGE).contains(edge)).map(Some),
     }
+}
+
+fn takes_pages(operation: &str) -> bool {
+    matches!(operation, "pdf_png" | "pdf_jpg" | "pdf_txt" | "pdf_split")
 }
 
 fn from_worker(action: impl FnOnce(&Rc<Controller>) + Send + 'static) {
@@ -154,7 +159,12 @@ impl Controller {
 
         let logic = self.window.global::<Logic>();
         logic.on_add_files(|| with_current(Self::pick_files));
-        logic.on_clear_files(|| with_current(|this| this.set_files(Vec::new())));
+        logic.on_clear_files(|| {
+            with_current(|this| {
+                this.set_files(Vec::new());
+                this.state().set_pages("".into());
+            });
+        });
         logic.on_move_file(|direction| with_current(|this| this.move_selected(direction)));
         logic.on_operation_changed(|| with_current(|this| this.refresh_hint()));
         logic.on_run(|| with_current(Self::submit));
@@ -363,6 +373,9 @@ impl Controller {
             let operations = self.operations.borrow();
             let mut parts: Vec<String> =
                 operations.iter().filter(|item| item.id == id).map(|item| item.description.to_owned()).collect();
+            if id == "pdf_split" {
+                parts.push("쉼표로 나눈 범위마다 하나씩, 비우면 한 페이지씩".into());
+            }
             if matches!(id, "pdf_png" | "pdf_jpg") {
                 parts.push(format!("{} DPI", options.dpi));
             }
@@ -379,6 +392,7 @@ impl Controller {
             }
             parts.join(". ")
         });
+        self.state().set_pages_visible(self.selected_operation().is_some_and(takes_pages));
         self.state().set_operation_hint(hint.into());
     }
 
@@ -542,7 +556,12 @@ impl Controller {
 
     fn submit(self: &Rc<Self>) {
         if let Some(operation) = self.selected_operation() {
-            let options = Options { edits: self.edits.borrow().clone(), ..self.settings.borrow().options() };
+            let pages = if takes_pages(operation) { self.state().get_pages().to_string() } else { String::new() };
+            if let Err(error) = pages::check(&pages) {
+                self.set_status(&error.to_string());
+                return;
+            }
+            let options = Options { edits: self.edits.borrow().clone(), pages, ..self.settings.borrow().options() };
             self.start(self.files(), operation, options);
         }
     }

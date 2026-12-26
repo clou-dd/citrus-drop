@@ -1,4 +1,5 @@
 //! PDF 생성·페이지 이미지화·문자 추출. PDFium은 실행 파일에 포함되어 있습니다.
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -8,11 +9,12 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use flate2::{Compression, Crc, write::ZlibEncoder};
 use image::{ImageFormat, RgbImage};
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, TextStr};
-use pdfium_render::prelude::{PdfDocument, PdfRenderConfig, Pdfium, PdfiumError, PdfiumInternalError};
+use pdfium_render::prelude::{PdfDocument, PdfPageIndex, PdfRenderConfig, Pdfium, PdfiumError, PdfiumInternalError};
 
 use crate::convert::{MAX_PIXELS, load_edited, on_white, timestamp, write_jpeg};
 use crate::error::{Error, Result, check_cancel};
 use crate::options::Options;
+use crate::pages;
 use crate::resources;
 use crate::storage::{publish_directory, publish_file, stem, temporary_output};
 
@@ -112,6 +114,83 @@ fn open_document<'a>(library: &'a Pdfium, input: &Path) -> Result<PdfDocument<'a
     })
 }
 
+/// 저장이 끝까지 되었는지 다시 열어 페이지 수로 확인합니다.
+fn save_document(library: &Pdfium, document: &PdfDocument, output: &Path) -> Result<()> {
+    document.save_to_file(output).map_err(|error| match error {
+        PdfiumError::IoError(error) => error.into(),
+        error => page_error(error),
+    })?;
+    if open_document(library, output)?.pages().len() != document.pages().len() {
+        return Err(Error::new("PDF를 끝까지 저장하지 못했습니다. 디스크 공간을 확인해 주세요."));
+    }
+    Ok(())
+}
+
+pub fn merge_pdfs(files: &[PathBuf], options: &Options, cancel: &AtomicBool, progress: Progress) -> Result<PathBuf> {
+    let first = files.first().ok_or_else(|| Error::new("합칠 PDF가 없습니다."))?;
+    check_cancel(cancel)?;
+    let folder = options.output_folder(first)?;
+    let temporary = temporary_output(folder)?;
+    let output = temporary.path().join("output.pdf");
+    {
+        let (_guard, library) = pdfium()?;
+        let mut merged = library.create_new_pdf().map_err(page_error)?;
+        for (index, path) in files.iter().enumerate() {
+            check_cancel(cancel)?;
+            progress(index + 1, files.len());
+            let named = |error: Error| match error {
+                Error::Message(message) => {
+                    Error::new(format!("{}: {message}", path.file_name().unwrap_or_default().to_string_lossy()))
+                }
+                Error::Cancelled => error,
+            };
+            let source = open_document(library, path).map_err(named)?;
+            let (count, end) = (source.pages().len(), merged.pages().len());
+            merged
+                .pages_mut()
+                .copy_pages_from_document(&source, &format!("1-{count}"), end)
+                .map_err(|error| named(page_error(error)))?;
+        }
+        check_cancel(cancel)?;
+        save_document(library, &merged, &output)?;
+    }
+    check_cancel(cancel)?;
+    publish_file(&output, folder, &format!("Citrus_merged_{}", timestamp()), "pdf")
+}
+
+/// 입력한 범위마다, 범위가 없으면 페이지마다 PDF를 하나씩 만듭니다.
+pub fn split_pdf(input: &Path, options: &Options, cancel: &AtomicBool, progress: Progress) -> Result<PathBuf> {
+    check_cancel(cancel)?;
+    let folder = options.output_folder(input)?;
+    let temporary = temporary_output(folder)?;
+    let prepared = temporary.path().join("parts");
+    fs::create_dir(&prepared)?;
+    {
+        let (_guard, library) = pdfium()?;
+        let document = open_document(library, input)?;
+        let count = document.pages().len() as usize;
+        let mut parts = pages::resolve(&options.pages, count)?;
+        if parts.is_empty() {
+            parts.extend((1..=count).map(|page| (page, page)));
+        }
+        let digits = count.to_string().len();
+        for (index, (first, last)) in parts.iter().enumerate() {
+            check_cancel(cancel)?;
+            progress(index + 1, parts.len());
+            let mut part = library.create_new_pdf().map_err(page_error)?;
+            part.pages_mut().copy_pages_from_document(&document, &format!("{first}-{last}"), 0).map_err(page_error)?;
+            let name = if first == last {
+                format!("page-{first:0digits$}.pdf")
+            } else {
+                format!("page-{first:0digits$}-{last:0digits$}.pdf")
+            };
+            save_document(library, &part, &prepared.join(name))?;
+        }
+    }
+    check_cancel(cancel)?;
+    publish_directory(&prepared, folder, &format!("{}_split", stem(input)))
+}
+
 /// PNG에 해상도(pHYs)를 기록합니다. image 크레이트의 PNG 인코더에는 이 설정이 없습니다.
 fn write_png(image: &RgbImage, dpi: u16, mut output: impl Write) -> Result<()> {
     const AFTER_HEADER: usize = 33; // 서명 8바이트 + IHDR 25바이트
@@ -161,9 +240,15 @@ pub fn convert_pdf(
         fs::create_dir(&prepared)?;
         let digits = count.to_string().len();
         let mut texts = Vec::new();
-        for (index, page) in document.pages().iter().enumerate() {
+        let mut selected: BTreeSet<usize> =
+            pages::resolve(&options.pages, count)?.into_iter().flat_map(|(first, last)| first..=last).collect();
+        if selected.is_empty() {
+            selected.extend(1..=count);
+        }
+        for (index, number) in selected.iter().enumerate() {
             check_cancel(cancel)?;
-            progress(index + 1, count);
+            progress(index + 1, selected.len());
+            let page = document.pages().get((number - 1) as PdfPageIndex).map_err(page_error)?;
             if extension == "txt" {
                 texts.push(page.text().map_err(page_error)?.all().replace("\r\n", "\n").replace('\r', "\n"));
                 continue;
@@ -181,8 +266,7 @@ pub fn convert_pdf(
                 bitmap.as_rgba_bytes().as_chunks::<4>().0.iter().flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect();
             let image = RgbImage::from_raw(width as u32, height as u32, pixels)
                 .ok_or_else(|| Error::new("PDF 페이지 이미지의 크기가 올바르지 않습니다."))?;
-            let mut output =
-                BufWriter::new(File::create(prepared.join(format!("page-{:0digits$}.{extension}", index + 1)))?);
+            let mut output = BufWriter::new(File::create(prepared.join(format!("page-{:0digits$}.{extension}", number)))?);
             if extension == "jpg" {
                 write_jpeg(&image, &mut output, options.quality, Some(options.dpi))
                     .map_err(|error| Error::new(error.to_string()))?;
