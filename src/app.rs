@@ -88,6 +88,8 @@ pub struct Controller {
     files: RefCell<Vec<PathBuf>>,
     edits: RefCell<HashMap<PathBuf, Edit>>,
     editing: RefCell<Option<Editing>>,
+    /// 편집하려고 여는 중인 이미지. 이름이 같은 다른 폴더의 파일과 구분합니다.
+    opening: RefCell<Option<PathBuf>>,
     operations: RefCell<Vec<Operation>>,
     history: Rc<VecModel<HistoryItem>>,
     cancel: RefCell<Arc<AtomicBool>>,
@@ -106,6 +108,7 @@ impl Controller {
             files: RefCell::default(),
             edits: RefCell::default(),
             editing: RefCell::default(),
+            opening: RefCell::default(),
             operations: RefCell::default(),
             history: Rc::default(),
             cancel: RefCell::default(),
@@ -452,6 +455,7 @@ impl Controller {
         editor.set_loading(true);
         editor.set_open(true);
         *self.editing.borrow_mut() = None;
+        *self.opening.borrow_mut() = Some(path.clone());
         std::thread::spawn(move || {
             let loaded = load_image(&path).map(|image| {
                 let original = image.dimensions();
@@ -468,10 +472,10 @@ impl Controller {
     fn editor_loaded(&self, path: PathBuf, loaded: crate::error::Result<((u32, u32), RgbaImage)>) {
         let editor = self.editor();
         // 여는 동안 창을 닫았거나 다른 이미지를 열었으면 버립니다.
-        let expected = path.file_name().unwrap_or_default().to_string_lossy();
-        if !editor.get_open() || !editor.get_loading() || editor.get_name() != expected.as_ref() {
+        if !editor.get_open() || self.opening.borrow().as_ref() != Some(&path) {
             return;
         }
+        *self.opening.borrow_mut() = None;
         match loaded {
             Ok((original, preview)) => {
                 let edit = self.edits.borrow().get(&path).cloned().unwrap_or_default();
@@ -482,7 +486,7 @@ impl Controller {
             }
             Err(error) => {
                 editor.set_open(false);
-                self.set_status(&format!("{expected}: {error}"));
+                self.set_status(&format!("{}: {error}", editor.get_name()));
             }
         }
     }

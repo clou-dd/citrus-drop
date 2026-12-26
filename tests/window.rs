@@ -203,6 +203,20 @@ fn window_behaviour() {
     press(&controller, "닫기");
     assert!(!state.get_about_open());
 
+    // 이름이 같은 다른 이미지를 이어서 열어도 마지막에 연 이미지를 편집합니다.
+    let other = folder.path().join("다른 폴더");
+    std::fs::create_dir(&other).unwrap();
+    image::RgbImage::new(1500, 900).save(other.join("첫째.png")).unwrap();
+    press(&controller, "비우기");
+    controller.add_files(vec![other.join("첫째.png"), files[0].clone()]);
+    editor.invoke_show(0);
+    press(&controller, "편집 취소");
+    editor.invoke_show(1);
+    let window = controller.window.as_weak();
+    wait(move || !window.unwrap().global::<Editor>().get_loading());
+    assert_eq!(editor.get_result(), "결과 30 × 20px");
+    press(&controller, "편집 취소");
+
     // PDF에서는 페이지 범위를 받고, 잘못 입력하면 실행하지 않습니다.
     press(&controller, "비우기");
     assert!(!state.get_pages_visible());
