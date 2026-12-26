@@ -230,7 +230,7 @@ impl Tray {
             module()
                 .and_then(|module| {
                     let (width, height) = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
-                    LoadImageW(Some(module), PCWSTR(1 as *const u16), IMAGE_ICON, width, height, LR_SHARED)
+                    LoadImageW(Some(module), PCWSTR(std::ptr::without_provenance(1)), IMAGE_ICON, width, height, LR_SHARED)
                 })
                 .map(|handle| HICON(handle.0))
                 .or_else(|_| LoadIconW(None, IDI_APPLICATION))
