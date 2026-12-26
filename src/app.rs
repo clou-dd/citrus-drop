@@ -87,6 +87,8 @@ pub struct Controller {
     settings: RefCell<Settings>,
     files: RefCell<Vec<PathBuf>>,
     edits: RefCell<HashMap<PathBuf, Edit>>,
+    /// 되돌릴 수 있도록 보관한, 마지막으로 비운 목록.
+    cleared: RefCell<Option<(Vec<PathBuf>, HashMap<PathBuf, Edit>)>>,
     editing: RefCell<Option<Editing>>,
     /// 편집하려고 여는 중인 이미지. 이름이 같은 다른 폴더의 파일과 구분합니다.
     opening: RefCell<Option<PathBuf>>,
@@ -107,6 +109,7 @@ impl Controller {
             settings: RefCell::new(settings),
             files: RefCell::default(),
             edits: RefCell::default(),
+            cleared: RefCell::default(),
             editing: RefCell::default(),
             opening: RefCell::default(),
             operations: RefCell::default(),
@@ -164,8 +167,35 @@ impl Controller {
         logic.on_add_files(|| with_current(Self::pick_files));
         logic.on_clear_files(|| {
             with_current(|this| {
+                let cleared = (this.files(), this.edits.borrow().clone());
                 this.set_files(Vec::new());
                 this.state().set_pages("".into());
+                *this.cleared.borrow_mut() = Some(cleared);
+                this.state().set_can_undo(true);
+            });
+        });
+        logic.on_undo_clear(|| {
+            with_current(|this| {
+                let Some((files, edits)) = this.cleared.borrow_mut().take() else { return };
+                *this.edits.borrow_mut() = edits;
+                this.set_files(files);
+            });
+        });
+        logic.on_remove_file(|index| {
+            with_current(|this| {
+                let mut files = this.files();
+                if usize::try_from(index).is_ok_and(|index| index < files.len()) {
+                    files.remove(index as usize);
+                    this.set_files(files);
+                }
+            });
+        });
+        logic.on_pages_edited(|| {
+            with_current(|this| {
+                // 오류는 실행할 때 처음 알리고, 고치면 바로 지웁니다.
+                if !this.state().get_pages_error().is_empty() {
+                    this.check_pages();
+                }
             });
         });
         logic.on_move_file(|direction| with_current(|this| this.move_selected(direction)));
@@ -260,6 +290,10 @@ impl Controller {
             .collect();
         drop(edits);
         let state = self.state();
+        if !files.is_empty() {
+            *self.cleared.borrow_mut() = None;
+            state.set_can_undo(false);
+        }
         let last = files.len() as i32 - 1;
         state.set_selected_file(state.get_selected_file().max(0).min(last));
         state.set_files(ModelRc::new(VecModel::from(items)));
@@ -378,6 +412,8 @@ impl Controller {
                 operations.iter().filter(|item| item.id == id).map(|item| item.description.to_owned()).collect();
             if id == "pdf_split" {
                 parts.push("쉼표로 나눈 범위마다 하나씩, 비우면 한 페이지씩".into());
+            } else if takes_pages(id) {
+                parts.push("페이지를 비우면 전체".into());
             }
             if matches!(id, "pdf_png" | "pdf_jpg") {
                 parts.push(format!("{} DPI", options.dpi));
@@ -561,13 +597,19 @@ impl Controller {
     fn submit(self: &Rc<Self>) {
         if let Some(operation) = self.selected_operation() {
             let pages = if takes_pages(operation) { self.state().get_pages().to_string() } else { String::new() };
-            if let Err(error) = pages::check(&pages) {
-                self.set_status(&error.to_string());
+            if takes_pages(operation) && !self.check_pages() {
                 return;
             }
             let options = Options { edits: self.edits.borrow().clone(), pages, ..self.settings.borrow().options() };
             self.start(self.files(), operation, options);
         }
+    }
+
+    /// 잘못 입력한 페이지 범위를 입력란 바로 아래에 알립니다.
+    fn check_pages(&self) -> bool {
+        let error = pages::check(&self.state().get_pages()).err();
+        self.state().set_pages_error(error.as_ref().map(ToString::to_string).unwrap_or_default().into());
+        error.is_none()
     }
 
     pub fn is_busy(&self) -> bool {
@@ -593,6 +635,8 @@ impl Controller {
         let ffmpeg = self.settings.borrow().ffmpeg();
         let cancel = Arc::new(AtomicBool::new(false));
         *self.cancel.borrow_mut() = cancel.clone();
+        self.state().set_progress(0.0);
+        self.state().set_reduce_motion(platform::reduce_motion());
         self.state().set_busy(true);
         self.state().set_cancelling(false);
         self.set_status("작업을 시작합니다. 원본 파일은 유지됩니다.");
@@ -623,8 +667,12 @@ impl Controller {
 
     fn report(&self, event: Event) {
         match event {
-            Event::Progress(message) if !self.state().get_cancelling() => self.set_status(&message),
-            Event::Progress(_) => {}
+            Event::Progress { message, done } => {
+                self.state().set_progress(done);
+                if !self.state().get_cancelling() {
+                    self.set_status(&message);
+                }
+            }
             Event::Entry { message, failed } => self.add_history(&message, failed),
         }
     }

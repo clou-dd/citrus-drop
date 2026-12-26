@@ -29,7 +29,7 @@ use windows::Win32::UI::Shell::{
     NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{PCWSTR, Ref, Result as WinResult, implement, w};
+use windows::core::{BOOL, PCWSTR, Ref, Result as WinResult, implement, w};
 
 use super::{EventHandler, ShellEvent};
 use crate::gesture::{Action, GestureState, InputState};
@@ -645,4 +645,19 @@ pub fn work_area_height() -> Option<f32> {
             .ok()?;
         Some((area.bottom - area.top) as f32 * 96.0 / GetDpiForSystem().max(96) as f32)
     }
+}
+
+/// Windows 설정에서 애니메이션 효과를 껐는지 확인합니다.
+pub fn reduce_motion() -> bool {
+    let mut animated = BOOL(1);
+    // SAFETY: SPI_GETCLIENTAREAANIMATION은 BOOL 하나를 지역 변수에 씁니다.
+    let read = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut animated).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    read.is_ok() && !animated.as_bool()
 }

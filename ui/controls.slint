@@ -1,6 +1,34 @@
 import { Theme } from "theme.slint";
 
-// 포커스 테두리는 항상 2px을 차지해 배치가 움직이지 않습니다. 클릭으로는 포커스를 받지 않습니다.
+// 키보드로 옮긴 포커스를 화면이 따라가게 합니다. 스크롤 영역은 MainWindow가 움직입니다.
+export global Focus {
+    in-out property <length> top;
+    in-out property <length> bottom;
+    in-out property <int> moves;
+    // 스크롤하지 않는 머리말과 바닥의 버튼은 제외합니다.
+    in-out property <bool> inside;
+    public function reveal(top: length, height: length, inside: bool) {
+        root.inside = inside;
+        root.top = top;
+        root.bottom = top + height;
+        root.moves += 1;
+    }
+}
+
+// 요소 바깥에 2px 띄워 그립니다. 감귤색으로 채운 요소에서도 구분되고 배치는 움직이지 않습니다.
+component FocusRing {
+    in property <length> radius;
+
+    Rectangle {
+        x: -4px;
+        y: -4px;
+        width: root.width + 8px;
+        height: root.height + 8px;
+        border-radius: root.radius + 4px;
+        border-width: 2px;
+        border-color: Theme.citrus;
+    }
+}
 
 export enum ButtonKind { normal, quiet, danger, primary }
 
@@ -21,6 +49,7 @@ export component Button inherits Rectangle {
     in property <string> text;
     in property <string> description;
     in property <bool> enabled: true;
+    in property <bool> pinned;
     in property <ButtonKind> kind: ButtonKind.normal;
     callback clicked();
 
@@ -38,10 +67,9 @@ export component Button inherits Rectangle {
     horizontal-stretch: 0;
     min-width: content.min-width;
     border-radius: 8px;
-    border-width: 2px;
-    border-color: scope.has-focus ? (root.primary ? Theme.text : Theme.citrus) : root.background;
     background: Theme.raised;
-    animate background { duration: 100ms; }
+    // 누르는 순간에는 바로 반응합니다.
+    animate background { duration: touch.pressed ? 0ms : 100ms; }
 
     states [
         disabled when !root.enabled : {
@@ -61,6 +89,8 @@ export component Button inherits Rectangle {
             label.color: root.primary ? Theme.on-citrus : root.flat ? Theme.muted : Theme.text;
         }
     ]
+
+    if scope.has-focus : FocusRing { width: 100%; height: 100%; radius: root.border-radius; }
 
     content := HorizontalLayout {
         padding-left: root.primary ? 24px : 14px;
@@ -84,6 +114,11 @@ export component Button inherits Rectangle {
         enabled: root.enabled;
         focus-on-click: false;
         width: 0px;
+        focus-gained(reason) => {
+            if (reason == FocusReason.tab-navigation) {
+                Focus.reveal(root.absolute-position.y, root.height, !root.pinned);
+            }
+        }
         key-pressed(event) => {
             if (event.text == " " || event.text == Key.Return) {
                 root.clicked();
@@ -118,8 +153,8 @@ export component CheckBox inherits Rectangle {
     height: 32px;
     horizontal-stretch: 0;
     border-radius: 8px;
-    border-width: 2px;
-    border-color: scope.has-focus ? Theme.citrus : transparent;
+
+    if scope.has-focus : FocusRing { width: 100%; height: 100%; radius: root.border-radius; }
 
     HorizontalLayout {
         padding-left: 4px;
@@ -133,7 +168,7 @@ export component CheckBox inherits Rectangle {
                 border-radius: 4px;
                 border-width: 2px;
                 border-color: !root.enabled ? Theme.raised : root.checked || touch.has-hover ? Theme.citrus : Theme.line;
-                background: root.checked && root.enabled ? Theme.citrus : Theme.surface;
+                background: root.checked && root.enabled ? (touch.pressed ? Theme.citrus-press : Theme.citrus) : touch.pressed ? Theme.raised-press : Theme.surface;
                 if root.checked : Path {
                     width: 10px;
                     height: 8px;
@@ -164,6 +199,11 @@ export component CheckBox inherits Rectangle {
         enabled: root.enabled;
         focus-on-click: false;
         width: 0px;
+        focus-gained(reason) => {
+            if (reason == FocusReason.tab-navigation) {
+                Focus.reveal(root.absolute-position.y, root.height, true);
+            }
+        }
         key-pressed(event) => {
             if (event.text == " ") {
                 root.toggle();
@@ -195,10 +235,9 @@ component Chip inherits Rectangle {
     height: 36px;
     width: content.preferred-width;
     border-radius: 18px;
-    border-width: 2px;
-    border-color: root.selected ? (root.focused ? Theme.text : Theme.citrus) : root.background;
-    background: root.selected ? Theme.citrus : touch.has-hover ? Theme.raised-hover : Theme.raised;
-    animate background { duration: 100ms; }
+    background: root.selected ? Theme.citrus : touch.pressed ? Theme.raised-press : touch.has-hover ? Theme.raised-hover : Theme.raised;
+    animate background { duration: touch.pressed ? 0ms : 100ms; }
+    if root.selected && root.focused : FocusRing { width: 100%; height: 100%; radius: 18px; }
 
     content := HorizontalLayout {
         padding-left: 16px;
@@ -240,6 +279,11 @@ export component ChipGroup inherits Rectangle {
 
     scope := FocusScope {
         focus-on-click: false;
+        focus-gained(reason) => {
+            if (reason == FocusReason.tab-navigation) {
+                Focus.reveal(root.absolute-position.y, root.height, true);
+            }
+        }
         key-pressed(event) => {
             if (event.text == Key.RightArrow || event.text == Key.DownArrow) {
                 root.select(root.current + 1);
@@ -269,6 +313,7 @@ export component ChipGroup inherits Rectangle {
 export component Field inherits Rectangle {
     in property <string> label;
     in property <string> placeholder;
+    in property <bool> invalid;
     in-out property <string> text <=> input.text;
     callback edited();
 
@@ -285,7 +330,7 @@ export component Field inherits Rectangle {
     horizontal-stretch: 0;
     border-radius: 8px;
     border-width: 2px;
-    border-color: input.has-focus ? Theme.citrus : Theme.line;
+    border-color: root.invalid ? Theme.danger : input.has-focus ? Theme.citrus : Theme.line;
     background: Theme.ground;
     clip: true;
 
@@ -310,15 +355,23 @@ export component Field inherits Rectangle {
         selection-background-color: Theme.citrus;
         selection-foreground-color: Theme.on-citrus;
         edited => { root.edited(); }
+        changed has-focus => {
+            if (self.has-focus) {
+                Focus.reveal(root.absolute-position.y, root.height, true);
+            }
+        }
     }
 }
 
 // 확인 창과 정보 창의 공통 틀입니다. 뒤 화면의 입력을 막고 Esc로 닫습니다.
+// 탭이 양 끝을 지나면 반대쪽 끝으로 돌아가 창 밖으로 나가지 않습니다.
 export component Sheet inherits Rectangle {
     in property <length> sheet-width: 420px;
     in property <length> sheet-height: 0px;
     in property <string> title;
     callback closed();
+    callback focus-first();
+    callback focus-last();
 
     background: Theme.scrim;
     TouchArea { }
@@ -326,6 +379,13 @@ export component Sheet inherits Rectangle {
     accessible-label: root.title;
 
     FocusScope {
+        width: 0px;
+        focus-on-click: false;
+        focus-gained(reason) => { if (reason == FocusReason.tab-navigation) { root.focus-last(); } }
+    }
+    FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
         key-pressed(event) => {
             if (event.text == Key.Escape) {
                 root.closed();
@@ -350,5 +410,10 @@ export component Sheet inherits Rectangle {
                 @children
             }
         }
+    }
+    FocusScope {
+        width: 0px;
+        focus-on-click: false;
+        focus-gained(reason) => { if (reason == FocusReason.tab-navigation) { root.focus-first(); } }
     }
 }

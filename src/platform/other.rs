@@ -36,3 +36,7 @@ pub fn open_file(path: &Path) -> Result<(), String> {
 pub fn work_area_height() -> Option<f32> {
     None
 }
+
+pub fn reduce_motion() -> bool {
+    false
+}

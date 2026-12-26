@@ -7,7 +7,7 @@ use citrus_drop::app::Controller;
 use citrus_drop::app::ui::{Crop, Editor, State};
 use citrus_drop::storage::Settings;
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
-use slint::platform::{PointerEventButton, WindowEvent};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
 
 fn find(controller: &Controller, label: &str) -> Option<ElementHandle> {
@@ -40,6 +40,21 @@ fn wait_idle(controller: &Rc<Controller>) {
     let watched = controller.clone();
     wait(move || !watched.is_busy());
     assert!(!controller.is_busy(), "작업이 끝나지 않았습니다");
+}
+
+/// 키를 누르고, 이어지는 화면 변화가 끝날 때까지 기다립니다.
+fn keys(controller: &Controller, keys: &[Key]) {
+    for key in keys {
+        let text = slint::SharedString::from(*key);
+        controller.window.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        controller.window.window().dispatch_event(WindowEvent::KeyReleased { text });
+        settle();
+    }
+}
+
+fn settle() {
+    let start = Instant::now();
+    wait(move || start.elapsed() > Duration::from_millis(30));
 }
 
 #[test]
@@ -128,6 +143,21 @@ fn window_behaviour() {
     press(&controller, "닫기");
     assert!(!state.get_settings_open());
 
+    // 탭은 열린 창 안에서만 돌고, 닫으면 창을 연 버튼으로 돌아갑니다.
+    settle();
+    press(&controller, "설정");
+    settle();
+    let saved_quality = || Settings::load(folder.path().join("settings")).options().quality;
+    let quality = saved_quality();
+    keys(&controller, &[Key::Tab, Key::RightArrow]);
+    assert_ne!(saved_quality(), quality);
+    keys(&controller, &[Key::LeftArrow, Key::Backtab, Key::Return]);
+    assert!(saved_quality() == quality && !state.get_settings_open());
+    keys(&controller, &[Key::Return]);
+    assert!(state.get_settings_open());
+    keys(&controller, &[Key::Escape]);
+    assert!(!state.get_settings_open());
+
     // 편집은 적용을 눌러야 목록과 결과에 반영합니다. (원본 30×20)
     let editor = controller.window.global::<Editor>();
     let open = |label: &str| {
@@ -175,6 +205,18 @@ fn window_behaviour() {
     assert!((crop.left - 0.5).abs() < 0.01 && (crop.right - 1.0).abs() < 0.01 && crop.top.abs() < 0.01, "{crop:?}");
     editor.set_crop(Crop { left: 0.0, top: 0.5, right: 1.0, bottom: 1.0 });
     editor.invoke_crop_changed();
+    // 자를 영역은 키보드로도 옮기고 크기를 바꿉니다.
+    settle();
+    keys(&controller, &[Key::Tab, Key::Tab, Key::Tab, Key::UpArrow]);
+    let crop = editor.get_crop();
+    assert!((crop.top - 0.49).abs() < 0.001 && (crop.bottom - 0.99).abs() < 0.001, "{crop:?}");
+    let shift = slint::SharedString::from(Key::Shift);
+    controller.window.window().dispatch_event(WindowEvent::KeyPressed { text: shift.clone() });
+    keys(&controller, &[Key::LeftArrow]);
+    controller.window.window().dispatch_event(WindowEvent::KeyReleased { text: shift });
+    assert!((editor.get_crop().right - 0.99).abs() < 0.001);
+    editor.set_crop(Crop { left: 0.0, top: 0.5, right: 1.0, bottom: 1.0 });
+    editor.invoke_crop_changed();
     let field = find(&controller, "긴 변의 길이 직접 입력").unwrap();
     field.set_accessible_value("abc");
     assert!(!enabled(&controller, "편집 적용") && editor.get_result().contains("숫자로 입력"));
@@ -195,6 +237,19 @@ fn window_behaviour() {
     let files_state = state.get_files();
     let edited = files_state.iter().filter(|file| !file.edits.is_empty()).map(|file| file.name).collect::<Vec<_>>();
     assert_eq!(edited, ["둘째.png"]);
+
+    // 비운 목록은 편집까지 되돌리고, 새 파일을 추가하면 더 되돌리지 않습니다.
+    press(&controller, "비우기");
+    assert!(controller.files().is_empty() && enabled(&controller, "비운 목록 되돌리기"));
+    press(&controller, "비운 목록 되돌리기");
+    assert!(controller.files().len() == 2 && !state.get_can_undo());
+    assert_eq!(state.get_files().iter().filter(|file| !file.edits.is_empty()).count(), 1);
+    press(&controller, "첫째.png");
+    press(&controller, "빼기");
+    assert_eq!(controller.files(), [files[1].clone()]);
+    press(&controller, "비우기");
+    controller.add_files(vec![files[1].clone(), files[0].clone()]);
+    assert!(!state.get_can_undo());
 
     // 앱 정보에는 버전과 고지가 있습니다.
     press(&controller, "앱 정보");
@@ -234,8 +289,9 @@ fn window_behaviour() {
     let field = find(&controller, "페이지 범위").unwrap();
     field.set_accessible_value("2-1");
     press(&controller, "변환 실행");
-    assert!(!controller.is_busy() && state.get_status().contains("이해할 수 없습니다"));
+    assert!(!controller.is_busy() && state.get_pages_error().contains("이해할 수 없습니다"));
     field.set_accessible_value("1-2");
+    assert!(state.get_pages_error().is_empty());
     press(&controller, "변환 실행");
     wait_idle(&controller);
     assert_eq!(state.get_status(), "완료: 2건 성공, 0건 실패");

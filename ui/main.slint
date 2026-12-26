@@ -1,6 +1,6 @@
 import { AboutSlint, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, ButtonKind, CheckBox, Choice, ChipGroup, Field, Label, Section, Sheet } from "controls.slint";
+import { Button, ButtonKind, CheckBox, Choice, ChipGroup, Field, Focus, Label, Section, Sheet } from "controls.slint";
 
 export struct FileItem { name: string, folder: string, image: bool, edits: string }
 export struct Crop { left: float, top: float, right: float, bottom: float }
@@ -43,6 +43,11 @@ export global State {
     in property <string> operation-hint;
     in property <bool> pages-visible;
     in-out property <string> pages;
+    in property <string> pages-error;
+    in property <bool> can-undo;
+    // 0~1. 아직 알 수 없으면 0입니다.
+    in property <float> progress;
+    in property <bool> reduce-motion;
     in property <[HistoryItem]> history;
     in property <string> status: "준비되었습니다. 파일은 서버로 업로드되지 않습니다.";
     in property <bool> busy;
@@ -67,6 +72,9 @@ export global State {
 export global Logic {
     callback add-files();
     callback clear-files();
+    callback undo-clear();
+    callback remove-file(int);
+    callback pages-edited();
     callback move-file(int);
     callback run();
     callback cancel();
@@ -83,6 +91,10 @@ export global Logic {
 }
 
 component Header inherits HorizontalLayout {
+    public function focus-settings() { settings.focus(); }
+    public function focus-about() { about.focus(); }
+    public function focus-quit() { quit.focus(); }
+
     padding-left: 32px;
     padding-right: 20px;
     padding-top: 16px;
@@ -101,25 +113,29 @@ component Header inherits HorizontalLayout {
         vertical-alignment: center;
         horizontal-stretch: 1;
     }
-    Button {
+    settings := Button {
+        pinned: true;
         text: "설정";
         kind: ButtonKind.quiet;
         description: "이미지 품질, PDF 해상도와 저장 위치를 바꿉니다.";
         clicked => { State.settings-open = true; }
     }
-    Button {
+    about := Button {
+        pinned: true;
         text: "앱 정보";
         kind: ButtonKind.quiet;
         description: "버전, 제작 정보와 라이선스를 확인합니다.";
         clicked => { State.about-open = true; }
     }
     Button {
+        pinned: true;
         text: "창 닫기";
         kind: ButtonKind.quiet;
         description: State.stays-in-tray ? "창을 닫고 트레이에서 계속 실행합니다." : "창을 닫으면 앱도 종료합니다.";
         clicked => { Logic.close-window(); }
     }
-    Button {
+    quit := Button {
+        pinned: true;
         text: "프로그램 종료";
         kind: ButtonKind.danger;
         description: "앱을 완전히 종료합니다.";
@@ -146,6 +162,14 @@ component FileList inherits Rectangle {
             }
             if (event.text == Key.UpArrow) {
                 State.selected-file = max(State.selected-file - 1, 0);
+                return accept;
+            }
+            if (event.text == Key.Delete) {
+                Logic.remove-file(State.selected-file);
+                return accept;
+            }
+            if (event.text == Key.Return && State.files[State.selected-file].image) {
+                Editor.show(State.selected-file);
                 return accept;
             }
             reject
@@ -246,7 +270,9 @@ component DropZone inherits Rectangle {
         Rectangle { height: 8px; }
         HorizontalLayout {
             alignment: start;
+            spacing: 8px;
             Button { text: "파일 추가"; clicked => { Logic.add-files(); } }
+            if State.can-undo : Button { text: "비운 목록 되돌리기"; clicked => { Logic.undo-clear(); } }
         }
     }
 }
@@ -298,7 +324,14 @@ component Progress inherits Rectangle {
     border-radius: 2px;
     background: Theme.raised;
     clip: true;
-    if State.busy : Rectangle {
+    accessible-value: State.progress > 0 ? round(State.progress * 100) + "%" : "";
+    if State.busy && State.progress > 0 : Rectangle {
+        x: 0;
+        width: parent.width * State.progress;
+        border-radius: 2px;
+        background: Theme.citrus;
+    }
+    if State.busy && State.progress <= 0 && !State.reduce-motion : Rectangle {
         width: parent.width * 30%;
         x: (parent.width + self.width) * mod(animation-tick() / 1600ms, 1) - self.width;
         border-radius: 2px;
@@ -323,6 +356,7 @@ component Footer inherits Rectangle {
         HorizontalLayout {
             spacing: 8px;
             Button {
+                pinned: true;
                 text: State.busy ? "변환 중" : "변환 실행";
                 kind: ButtonKind.primary;
                 horizontal-stretch: 1;
@@ -330,6 +364,7 @@ component Footer inherits Rectangle {
                 clicked => { Logic.run(); }
             }
             if State.busy : Button {
+                pinned: true;
                 text: "취소";
                 height: 44px;
                 enabled: !State.cancelling;
@@ -340,13 +375,16 @@ component Footer inherits Rectangle {
 }
 
 component Body inherits VerticalLayout {
+    property <int> file-focus;
+    public function focus-files() { root.file-focus += 1; }
+
     padding-left: 32px;
     padding-right: 32px;
     padding-top: 12px;
     padding-bottom: 24px;
     spacing: 8px;
 
-    Text { text: "파일을 놓으면, 변환됩니다."; color: Theme.text; font-size: Theme.heading; font-weight: 700; }
+    Text { text: "파일을 놓으면, 변환됩니다."; color: Theme.text; font-size: Theme.heading; font-weight: 700; letter-spacing: -0.4px; }
     if State.gesture-supported : Label { text: "탐색기에서 파일을 끌다가 Shift를 누르고, 원형 메뉴의 형식 위에 놓으세요."; }
     if State.gesture-supported : HorizontalLayout {
         alignment: start;
@@ -356,6 +394,8 @@ component Body inherits VerticalLayout {
 
     if State.files.length == 0 : DropZone { }
     if State.files.length > 0 : VerticalLayout {
+        property <int> requests: root.file-focus;
+        changed requests => { list.focus(); }
         spacing: 8px;
         HorizontalLayout {
             spacing: 4px;
@@ -374,19 +414,31 @@ component Body inherits VerticalLayout {
                 enabled: State.selected-file >= 0 && State.selected-file < State.files.length - 1;
                 clicked => { Logic.move-file(1); }
             }
+            Button { text: "빼기"; kind: ButtonKind.quiet; description: "고른 파일을 목록에서 뺍니다. 파일은 지우지 않습니다."; clicked => { Logic.remove-file(State.selected-file); } }
             Button { text: "비우기"; kind: ButtonKind.quiet; clicked => { Logic.clear-files(); } }
             Button { text: "파일 추가"; clicked => { Logic.add-files(); } }
         }
-        FileList { }
+        list := FileList { }
         Rectangle { height: 8px; }
         Section { text: "출력 형식"; }
         ChipGroup { label: "출력 형식"; choices: State.operations; current <=> State.selected-operation; selected => { Logic.operation-changed(); } }
         if State.pages-visible : HorizontalLayout {
             spacing: 12px;
             Section { text: "페이지"; horizontal-stretch: 0; }
-            Field { label: "페이지 범위"; placeholder: "전체. 일부만 고르려면 1-3, 5, 8- 처럼 입력"; horizontal-stretch: 1; text <=> State.pages; }
+            Field {
+                label: "페이지 범위";
+                placeholder: "1-3, 5, 8-";
+                horizontal-stretch: 1;
+                invalid: State.pages-error != "";
+                text <=> State.pages;
+                edited => { Logic.pages-edited(); }
+            }
         }
-        Label { text: State.operation-hint; }
+        Label {
+            text: State.pages-visible && State.pages-error != "" ? State.pages-error : State.operation-hint;
+            color: State.pages-visible && State.pages-error != "" ? Theme.danger : Theme.muted;
+            accessible-live-region: polite;
+        }
     }
 
     Rectangle { height: 8px; }
@@ -414,6 +466,8 @@ component AboutSheet inherits Sheet {
     sheet-width: 720px;
     sheet-height: 640px;
     closed => { State.about-open = false; }
+    focus-first => { licenses.focus(); }
+    focus-last => { close.focus(); }
     Rectangle {
         background: Theme.ground;
         border-radius: 8px;
@@ -440,7 +494,7 @@ component AboutSheet inherits Sheet {
             alignment: end;
             HorizontalLayout {
                 spacing: 8px;
-                Button { text: "외부 라이선스 전문"; clicked => { Logic.open-licenses(); } }
+                licenses := Button { text: "외부 라이선스 전문"; clicked => { Logic.open-licenses(); } }
                 close := Button { text: "닫기"; clicked => { State.about-open = false; } }
             }
         }
@@ -452,10 +506,12 @@ component SettingsSheet inherits Sheet {
     title: "설정";
     sheet-width: 560px;
     closed => { State.settings-open = false; }
+    focus-first => { quality.focus(); }
+    focus-last => { close.focus(); }
     Label { text: "기본 창과 원형 메뉴에 함께 적용합니다."; }
     Rectangle { height: 4px; }
     Section { text: "JPG, WebP 품질"; }
-    ChipGroup { label: "JPG, WebP 품질"; choices: State.qualities; current <=> State.quality; selected(index) => { Logic.pick-quality(index); } }
+    quality := ChipGroup { label: "JPG, WebP 품질"; choices: State.qualities; current <=> State.quality; selected(index) => { Logic.pick-quality(index); } }
     Rectangle { height: 4px; }
     Section { text: "PDF를 이미지로 바꿀 때 해상도"; }
     ChipGroup { label: "PDF 해상도"; choices: State.resolutions; current <=> State.resolution; selected(index) => { Logic.pick-resolution(index); } }
@@ -491,6 +547,28 @@ component CropHandle inherits TouchArea {
 }
 
 component CropView inherits Rectangle {
+    forward-focus: scope;
+    accessible-role: groupbox;
+    accessible-label: "자를 영역";
+    accessible-description: "화살표로 옮기고 Shift와 화살표로 크기를 바꿉니다.";
+
+    scope := FocusScope {
+        focus-on-click: false;
+        enabled: !Editor.loading;
+        key-pressed(event) => {
+            let dx = event.text == Key.LeftArrow ? -1 : event.text == Key.RightArrow ? 1 : 0;
+            let dy = event.text == Key.UpArrow ? -1 : event.text == Key.DownArrow ? 1 : 0;
+            if (dx == 0 && dy == 0) {
+                return reject;
+            }
+            if (event.modifiers.shift) {
+                frame.resize(false, false, dx * frame.width / 100, dy * frame.height / 100);
+            } else {
+                frame.shift(dx * frame.width / 100, dy * frame.height / 100);
+            }
+            accept
+        }
+    }
     property <float> scale: min(root.width / 1px / max(Editor.picture.width, 1), root.height / 1px / max(Editor.picture.height, 1));
     frame := Rectangle {
         width: Editor.picture.width * root.scale * 1px;
@@ -502,6 +580,14 @@ component CropView inherits Rectangle {
         // 너무 작아 다시 잡을 수 없는 영역은 만들지 않습니다.
         property <float> min-x: min(0.5, 24px / self.width);
         property <float> min-y: min(0.5, 24px / self.height);
+
+        // 네 변을 함께 옮기도록 이동량을 먼저 제한합니다.
+        function shift(x: length, y: length) {
+            let dx = clamp(x / frame.width, -Editor.crop.left, 1 - Editor.crop.right);
+            let dy = clamp(y / frame.height, -Editor.crop.top, 1 - Editor.crop.bottom);
+            Editor.crop = { left: Editor.crop.left + dx, top: Editor.crop.top + dy, right: Editor.crop.right + dx, bottom: Editor.crop.bottom + dy };
+            Editor.crop-changed();
+        }
 
         function resize(west: bool, north: bool, dx: length, dy: length) {
             if (west) {
@@ -536,13 +622,9 @@ component CropView inherits Rectangle {
             height: frame.bottom - frame.top;
             mouse-cursor: move;
             moved => {
-                // 네 변을 함께 옮기도록 이동량을 먼저 제한합니다.
-                let dx = clamp((self.mouse-x - self.pressed-x) / frame.width, -Editor.crop.left, 1 - Editor.crop.right);
-                let dy = clamp((self.mouse-y - self.pressed-y) / frame.height, -Editor.crop.top, 1 - Editor.crop.bottom);
-                Editor.crop = { left: Editor.crop.left + dx, top: Editor.crop.top + dy, right: Editor.crop.right + dx, bottom: Editor.crop.bottom + dy };
-                Editor.crop-changed();
+                frame.shift(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
             }
-            Rectangle { border-width: 2px; border-color: Theme.citrus; }
+            Rectangle { border-width: scope.has-focus ? 4px : 2px; border-color: Theme.citrus; }
         }
         CropHandle { x: frame.left - 14px; y: frame.top - 14px; mouse-cursor: nwse-resize; dragged(dx, dy) => { frame.resize(true, true, dx, dy); } }
         CropHandle { x: frame.right - 14px; y: frame.top - 14px; mouse-cursor: nesw-resize; dragged(dx, dy) => { frame.resize(false, true, dx, dy); } }
@@ -556,11 +638,14 @@ component EditorSheet inherits Sheet {
     sheet-width: 900px;
     sheet-height: 900px;
     closed => { Editor.open = false; }
+    focus-first => { crop.focus(); }
+    focus-last => { if (apply.enabled) { apply.focus(); } else { cancel.focus(); } }
+    Label { text: "주황색 모서리나 안쪽을 끌어 자를 영역을 바꿉니다. 키보드로는 화살표로 옮기고 Shift+화살표로 크기를 바꿉니다."; font-size: Theme.small; }
     Rectangle {
         vertical-stretch: 1;
         min-height: 120px;
         if Editor.loading : Label { text: "이미지를 여는 중입니다."; }
-        if !Editor.loading : CropView { width: parent.width - 32px; height: parent.height - 32px; }
+        crop := CropView { visible: !Editor.loading; x: 16px; y: 16px; width: parent.width - 32px; height: parent.height - 32px; }
     }
     HorizontalLayout {
         alignment: start;
@@ -579,12 +664,12 @@ component EditorSheet inherits Sheet {
         spacing: 12px;
         Section { text: "긴 변"; width: 56px; }
         ChipGroup { label: "긴 변의 길이"; choices: Editor.edges; current <=> Editor.edge; horizontal-stretch: 1; selected(index) => { Editor.pick-edge(index); } }
-        Field { label: "긴 변의 길이 직접 입력"; placeholder: "직접 입력"; width: 110px; text <=> Editor.edge-text; edited => { Editor.edge-edited(); } }
+        Field { label: "긴 변의 길이 직접 입력"; placeholder: "직접 입력"; width: 110px; invalid: !Editor.valid; text <=> Editor.edge-text; edited => { Editor.edge-edited(); } }
     }
     HorizontalLayout {
         spacing: 8px;
         padding-top: 4px;
-        Label { text: Editor.result; vertical-alignment: center; horizontal-stretch: 1; accessible-live-region: polite; }
+        Label { text: Editor.result; color: Editor.valid ? Theme.muted : Theme.danger; vertical-alignment: center; horizontal-stretch: 1; accessible-live-region: polite; }
         Button { text: "처음으로"; kind: ButtonKind.quiet; enabled: !Editor.loading; clicked => { Editor.reset(); } }
         cancel := Button { text: "편집 취소"; kind: ButtonKind.quiet; clicked => { Editor.open = false; } }
         if Editor.image-count > 1 : Button {
@@ -593,7 +678,7 @@ component EditorSheet inherits Sheet {
             enabled: !Editor.loading && Editor.valid;
             clicked => { Editor.apply(true); }
         }
-        Button { text: "편집 적용"; enabled: !Editor.loading && Editor.valid; clicked => { Editor.apply(false); } }
+        apply := Button { text: "편집 적용"; enabled: !Editor.loading && Editor.valid; clicked => { Editor.apply(false); } }
     }
     init => { cancel.focus(); }
 }
@@ -601,13 +686,15 @@ component EditorSheet inherits Sheet {
 component QuitSheet inherits Sheet {
     title: "진행 중인 작업을 취소하고 종료할까요?";
     closed => { State.quit-open = false; }
+    focus-first => { keep.focus(); }
+    focus-last => { leave.focus(); }
     Label { text: "이미 완료된 결과와 원본 파일은 유지됩니다."; }
     HorizontalLayout {
         alignment: end;
         spacing: 8px;
         padding-top: 8px;
         keep := Button { text: "계속 작업"; clicked => { State.quit-open = false; } }
-        Button { text: "취소하고 종료"; kind: ButtonKind.danger; clicked => { Logic.confirm-quit(); } }
+        leave := Button { text: "취소하고 종료"; kind: ButtonKind.danger; clicked => { Logic.confirm-quit(); } }
     }
     init => { keep.focus(); }
 }
@@ -623,8 +710,33 @@ export component MainWindow inherits Window {
     preferred-width: 760px;
     preferred-height: 800px;
 
+    // 창을 닫으면 그 창을 연 곳으로 포커스를 돌려줍니다.
+    property <bool> settings-open: State.settings-open;
+    property <bool> about-open: State.about-open;
+    property <bool> quit-open: State.quit-open;
+    property <bool> editor-open: Editor.open;
+    property <bool> sheet-open: root.settings-open || root.about-open || root.quit-open || root.editor-open;
+    changed settings-open => { if (!self.settings-open) { header.focus-settings(); } }
+    changed about-open => { if (!self.about-open) { header.focus-about(); } }
+    changed quit-open => { if (!self.quit-open) { header.focus-quit(); } }
+    changed editor-open => { if (!self.editor-open) { body.focus-files(); } }
+
+    // 탭으로 옮긴 요소가 스크롤 밖에 있으면 보이는 곳까지 움직입니다.
+    property <int> focus-moves: Focus.moves;
+    changed focus-moves => {
+        if (!root.sheet-open && Focus.inside) {
+            let top = scroll.absolute-position.y + 12px;
+            let bottom = scroll.absolute-position.y + scroll.height - 12px;
+            if (Focus.top < top) {
+                scroll.content-y = min(0px, scroll.content-y + top - Focus.top);
+            } else if (Focus.bottom > bottom) {
+                scroll.content-y = scroll.content-y - (Focus.bottom - bottom);
+            }
+        }
+    }
+
     VerticalLayout {
-        Header { }
+        header := Header { }
         scroll := ScrollView {
             vertical-stretch: 1;
             content-width: self.visible-width;
