@@ -164,6 +164,7 @@ impl Settings {
                 .and_then(Value::as_str)
                 .filter(|path| !path.is_empty())
                 .map(PathBuf::from),
+            ..default
         }
     }
 
@@ -234,7 +235,7 @@ mod tests {
         fs::write(&path, r#"{"later": 1, "quality": 0, "pdf_dpi": "x"}"#).unwrap();
         let mut settings = Settings::load(folder.path().into());
         assert_eq!(settings.options(), Options::default());
-        let options = Options { quality: 60, dpi: 300, folder: Some(folder.path().into()) };
+        let options = Options { quality: 60, dpi: 300, folder: Some(folder.path().into()), ..Options::default() };
         settings.save_options(&options).unwrap();
         assert_eq!(Settings::load(folder.path().into()).options(), options);
         assert!(fs::read_to_string(&path).unwrap().contains("\"later\": 1"));

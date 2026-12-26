@@ -44,6 +44,15 @@ pub fn load_image(path: &Path) -> Result<RgbaImage> {
     Ok(image.into_rgba8())
 }
 
+/// 편집한 내용이 있으면 적용해서 읽습니다.
+pub fn load_edited(path: &Path, options: &Options) -> Result<RgbaImage> {
+    let image = load_image(path)?;
+    Ok(match options.edits.get(path) {
+        Some(edit) => edit.apply(image),
+        None => image,
+    })
+}
+
 pub fn on_white(image: &RgbaImage) -> RgbImage {
     let mut result = RgbImage::new(image.width(), image.height());
     for (target, source) in result.pixels_mut().zip(image.pixels()) {
@@ -102,7 +111,7 @@ pub fn convert_image(input: &Path, target: &str, options: &Options, cancel: &Ato
     let folder = options.output_folder(input)?;
     let temporary = temporary_output(folder)?;
     let output = temporary.path().join(format!("output.{target}"));
-    let image = load_image(input)?;
+    let image = load_edited(input, options)?;
     check_cancel(cancel)?;
     encode_image(&image, target, options.quality, File::create(&output)?)?;
     check_cancel(cancel)?;

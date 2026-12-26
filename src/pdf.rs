@@ -10,7 +10,7 @@ use image::{ImageFormat, RgbImage};
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, TextStr};
 use pdfium_render::prelude::{PdfDocument, PdfRenderConfig, Pdfium, PdfiumError, PdfiumInternalError};
 
-use crate::convert::{MAX_PIXELS, load_image, on_white, timestamp, write_jpeg};
+use crate::convert::{MAX_PIXELS, load_edited, on_white, timestamp, write_jpeg};
 use crate::error::{Error, Result, check_cancel};
 use crate::options::Options;
 use crate::resources;
@@ -70,7 +70,7 @@ pub fn images_to_pdf(files: &[PathBuf], options: &Options, cancel: &AtomicBool, 
     for (index, (path, page)) in files.iter().zip(&pages).enumerate() {
         check_cancel(cancel)?;
         progress(index + 1, files.len());
-        let image = load_image(path).map_err(|error| match error {
+        let image = load_edited(path, options).map_err(|error| match error {
             Error::Message(message) if files.len() > 1 => {
                 Error::new(format!("{}: {message}", path.file_name().unwrap_or_default().to_string_lossy()))
             }

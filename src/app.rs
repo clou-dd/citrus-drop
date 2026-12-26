@@ -1,15 +1,22 @@
 //! 화면·트레이·작업 스레드의 연결 지점.
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use slint::{CloseRequestResponse, ComponentHandle, LogicalSize, Model, ModelRc, Timer, TimerMode, VecModel, WindowSize};
+use image::{RgbaImage, imageops};
+use slint::{
+    CloseRequestResponse, ComponentHandle, LogicalSize, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode,
+    VecModel, WindowSize,
+};
 
+use crate::convert::load_image;
+use crate::edit::{Edit, MAX_EDGE};
 use crate::jobs::{BatchResult, Event, run_batch};
-use crate::models::{Operation, available_operations, normalize_files};
+use crate::models::{FileKind, Operation, available_operations, file_kind, normalize_files};
 use crate::options::{Options, QUALITIES, RESOLUTIONS};
 use crate::platform::{self, Shell, ShellEvent};
 use crate::resources::{NOTICES, save_licenses};
@@ -19,9 +26,22 @@ pub mod ui {
     #![allow(clippy::all, clippy::pedantic)]
     slint::include_modules!();
 }
-use ui::{Choice, FileItem, HistoryItem, Logic, MainWindow, State};
+use ui::{Choice, Crop, Editor, FileItem, HistoryItem, Logic, MainWindow, State};
 
 const HISTORY_LIMIT: usize = 100;
+/// 편집 화면에 보여줄 미리보기의 최대 크기.
+const PREVIEW_EDGE: u32 = 1200;
+const ASPECTS: [(&str, Option<f32>); 5] =
+    [("전체", None), ("1:1", Some(1.0)), ("4:3", Some(4.0 / 3.0)), ("3:2", Some(1.5)), ("16:9", Some(16.0 / 9.0))];
+const EDGES: [(&str, &str); 5] = [("원본", ""), ("3840", "3840"), ("1920", "1920"), ("1280", "1280"), ("800", "800")];
+
+/// 편집 창에서 다루는 이미지. 적용하기 전에는 목록에 반영하지 않습니다.
+struct Editing {
+    path: PathBuf,
+    preview: RgbaImage,
+    original: (u32, u32),
+    edit: Edit,
+}
 
 thread_local! {
     static CURRENT: RefCell<Option<Rc<Controller>>> = const { RefCell::new(None) };
@@ -31,6 +51,14 @@ thread_local! {
 fn with_current(action: impl FnOnce(&Rc<Controller>)) {
     if let Some(controller) = CURRENT.with_borrow(Clone::clone) {
         action(&controller);
+    }
+}
+
+/// 비어 있으면 원본 크기, 숫자가 아니거나 범위를 벗어나면 None입니다.
+fn parse_edge(text: &str) -> Option<Option<u32>> {
+    match text.trim() {
+        "" => Some(None),
+        text => text.parse().ok().filter(|edge| (1..=MAX_EDGE).contains(edge)).map(Some),
     }
 }
 
@@ -53,6 +81,8 @@ pub struct Controller {
     shell: Shell,
     settings: RefCell<Settings>,
     files: RefCell<Vec<PathBuf>>,
+    edits: RefCell<HashMap<PathBuf, Edit>>,
+    editing: RefCell<Option<Editing>>,
     operations: RefCell<Vec<Operation>>,
     history: Rc<VecModel<HistoryItem>>,
     cancel: RefCell<Arc<AtomicBool>>,
@@ -69,6 +99,8 @@ impl Controller {
             shell,
             settings: RefCell::new(settings),
             files: RefCell::default(),
+            edits: RefCell::default(),
+            editing: RefCell::default(),
             operations: RefCell::default(),
             history: Rc::default(),
             cancel: RefCell::default(),
@@ -113,6 +145,10 @@ impl Controller {
         };
         state.set_qualities(choices(QUALITIES.iter().map(|item| item.1).collect()));
         state.set_resolutions(choices(RESOLUTIONS.iter().map(|item| item.1).collect()));
+        let editor = self.editor();
+        editor.set_aspects(choices(ASPECTS.iter().map(|item| item.0).collect()));
+        editor.set_edges(choices(EDGES.iter().map(|item| item.0).collect()));
+        self.connect_editor();
         self.refresh_options();
         self.refresh_ffmpeg();
 
@@ -198,16 +234,21 @@ impl Controller {
     }
 
     fn set_files(&self, files: Vec<PathBuf>) {
+        self.edits.borrow_mut().retain(|path, _| files.contains(path));
+        let edits = self.edits.borrow();
         let items: Vec<FileItem> = files
             .iter()
             .map(|path| FileItem {
                 name: path.file_name().unwrap_or_default().to_string_lossy().as_ref().into(),
+                image: file_kind(path) == FileKind::Image,
+                edits: edits.get(path).map(Edit::summary).unwrap_or_default().into(),
                 folder: path.parent().map(|folder| folder.display().to_string()).unwrap_or_default().into(),
             })
             .collect();
+        drop(edits);
         let state = self.state();
         let last = files.len() as i32 - 1;
-        state.set_selected_file(state.get_selected_file().min(last));
+        state.set_selected_file(state.get_selected_file().max(0).min(last));
         state.set_files(ModelRc::new(VecModel::from(items)));
         *self.files.borrow_mut() = files;
         self.refresh_operations();
@@ -328,6 +369,9 @@ impl Controller {
             if matches!(id, "jpg" | "webp" | "pdf_jpg") {
                 parts.push(format!("품질 {}", options.quality));
             }
+            if id == "zip" && !self.edits.borrow().is_empty() {
+                parts.push("이미지 편집은 적용하지 않음".into());
+            }
             if id != "path" {
                 let place =
                     options.folder.map_or("원본과 같은 폴더".to_owned(), |folder| folder.display().to_string());
@@ -338,11 +382,168 @@ impl Controller {
         self.state().set_operation_hint(hint.into());
     }
 
+    // ---- 이미지 편집 ----
+
+    fn editor(&self) -> Editor<'_> {
+        self.window.global::<Editor>()
+    }
+
+    fn connect_editor(&self) {
+        let editor = self.editor();
+        editor.on_show(|index| with_current(|this| this.open_editor(index)));
+        editor.on_rotate_left(|| with_current(|this| this.change_edit(Edit::rotate_left)));
+        editor.on_rotate_right(|| with_current(|this| this.change_edit(Edit::rotate_right)));
+        editor.on_flip_horizontal(|| with_current(|this| this.change_edit(Edit::flip_horizontal)));
+        editor.on_flip_vertical(|| with_current(|this| this.change_edit(Edit::flip_vertical)));
+        editor.on_pick_aspect(|index| {
+            with_current(|this| {
+                if let Some(editing) = this.editing.borrow_mut().as_mut() {
+                    editing.edit.crop_to_aspect(editing.original, ASPECTS[index as usize].1);
+                }
+                this.show_edit();
+            });
+        });
+        editor.on_crop_changed(|| {
+            with_current(|this| {
+                let Crop { left, top, right, bottom } = this.editor().get_crop();
+                if let Some(editing) = this.editing.borrow_mut().as_mut() {
+                    editing.edit.set_crop([left, top, right, bottom]);
+                    this.editor().set_aspect(if editing.edit.is_cropped() { -1 } else { 0 });
+                }
+                this.show_result();
+            });
+        });
+        editor.on_pick_edge(|index| {
+            with_current(|this| {
+                this.editor().set_edge_text(EDGES[index as usize].1.into());
+                this.edge_edited();
+            });
+        });
+        editor.on_edge_edited(|| with_current(|this| this.edge_edited()));
+        editor.on_reset(|| {
+            with_current(|this| {
+                this.editor().set_aspect(0);
+                this.change_edit(|edit| *edit = Edit::default());
+            });
+        });
+        editor.on_apply(|all| with_current(|this| this.apply_edit(all)));
+    }
+
+    fn open_editor(&self, index: i32) {
+        let Some(path) = self.files.borrow().get(index as usize).cloned() else { return };
+        let editor = self.editor();
+        editor.set_name(path.file_name().unwrap_or_default().to_string_lossy().as_ref().into());
+        editor.set_image_count(self.image_files().count() as i32);
+        editor.set_result("".into());
+        editor.set_loading(true);
+        editor.set_open(true);
+        *self.editing.borrow_mut() = None;
+        std::thread::spawn(move || {
+            let loaded = load_image(&path).map(|image| {
+                let original = image.dimensions();
+                let small = original.0.max(original.1) <= PREVIEW_EDGE;
+                let scale = f64::from(PREVIEW_EDGE) / f64::from(original.0.max(original.1));
+                let edge = |length: u32| ((f64::from(length) * scale).round() as u32).max(1);
+                let preview = if small { image } else { imageops::thumbnail(&image, edge(original.0), edge(original.1)) };
+                (original, preview)
+            });
+            from_worker(move |this| this.editor_loaded(path, loaded));
+        });
+    }
+
+    fn editor_loaded(&self, path: PathBuf, loaded: crate::error::Result<((u32, u32), RgbaImage)>) {
+        let editor = self.editor();
+        // 여는 동안 창을 닫았거나 다른 이미지를 열었으면 버립니다.
+        let expected = path.file_name().unwrap_or_default().to_string_lossy();
+        if !editor.get_open() || !editor.get_loading() || editor.get_name() != expected.as_ref() {
+            return;
+        }
+        match loaded {
+            Ok((original, preview)) => {
+                let edit = self.edits.borrow().get(&path).cloned().unwrap_or_default();
+                editor.set_aspect(if edit.is_cropped() { -1 } else { 0 });
+                *self.editing.borrow_mut() = Some(Editing { path, preview, original, edit });
+                editor.set_loading(false);
+                self.show_edit();
+            }
+            Err(error) => {
+                editor.set_open(false);
+                self.set_status(&format!("{expected}: {error}"));
+            }
+        }
+    }
+
+    fn change_edit(&self, change: impl FnOnce(&mut Edit)) {
+        if let Some(editing) = self.editing.borrow_mut().as_mut() {
+            change(&mut editing.edit);
+        }
+        self.show_edit();
+    }
+
+    /// 방향이 바뀐 미리보기와 자르기 영역을 화면에 맞춥니다.
+    fn show_edit(&self) {
+        if let Some(editing) = self.editing.borrow().as_ref() {
+            let picture = editing.edit.oriented(editing.preview.clone());
+            let buffer =
+                SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(picture.as_raw(), picture.width(), picture.height());
+            let editor = self.editor();
+            editor.set_picture(slint::Image::from_rgba8(buffer));
+            let [left, top, right, bottom] = editing.edit.crop();
+            editor.set_crop(Crop { left, top, right, bottom });
+            editor.set_edge_text(editing.edit.long_edge.map(|edge| edge.to_string()).unwrap_or_default().into());
+        }
+        self.show_result();
+    }
+
+    fn edge_edited(&self) {
+        let text = self.editor().get_edge_text();
+        if let (Some(editing), Some(edge)) = (self.editing.borrow_mut().as_mut(), parse_edge(&text)) {
+            editing.edit.long_edge = edge;
+        }
+        self.show_result();
+    }
+
+    fn show_result(&self) {
+        let editor = self.editor();
+        let text = editor.get_edge_text();
+        editor.set_edge(EDGES.iter().position(|item| item.1 == text.trim()).map_or(-1, |index| index as i32));
+        editor.set_valid(parse_edge(&text).is_some());
+        if let Some(editing) = self.editing.borrow().as_ref() {
+            let (width, height) = editing.edit.size(editing.original);
+            editor.set_result(if editor.get_valid() {
+                format!("결과 {width} × {height}px").into()
+            } else {
+                format!("긴 변은 1~{MAX_EDGE} 사이의 숫자로 입력하세요.").into()
+            });
+        }
+    }
+
+    fn image_files(&self) -> impl Iterator<Item = PathBuf> {
+        self.files().into_iter().filter(|path| file_kind(path) == FileKind::Image)
+    }
+
+    fn apply_edit(&self, all: bool) {
+        let Some(editing) = self.editing.borrow_mut().take() else { return };
+        self.editor().set_open(false);
+        let targets = if all { self.image_files().collect() } else { vec![editing.path] };
+        let count = targets.len();
+        for path in targets {
+            if editing.edit == Edit::default() {
+                self.edits.borrow_mut().remove(&path);
+            } else {
+                self.edits.borrow_mut().insert(path, editing.edit.clone());
+            }
+        }
+        self.set_files(self.files());
+        self.set_status(&format!("이미지 {count}개의 편집을 저장했습니다. 변환할 때 적용하며 원본은 바꾸지 않습니다."));
+    }
+
     // ---- 작업 ----
 
     fn submit(self: &Rc<Self>) {
         if let Some(operation) = self.selected_operation() {
-            self.execute(self.files(), operation);
+            let options = Options { edits: self.edits.borrow().clone(), ..self.settings.borrow().options() };
+            self.start(self.files(), operation, options);
         }
     }
 
@@ -350,7 +551,13 @@ impl Controller {
         self.state().get_busy()
     }
 
+    /// 저장한 설정만으로 실행합니다. 원형 메뉴처럼 목록에 없는 파일을 처리할 때 사용합니다.
     pub fn execute(self: &Rc<Self>, files: Vec<PathBuf>, operation: &'static str) {
+        let options = self.settings.borrow().options();
+        self.start(files, operation, options);
+    }
+
+    fn start(self: &Rc<Self>, files: Vec<PathBuf>, operation: &'static str, options: Options) {
         if self.is_busy() {
             self.reveal();
             self.set_status("다른 작업이 진행 중입니다. 완료하거나 취소한 뒤 실행해 주세요.");
@@ -360,7 +567,7 @@ impl Controller {
             self.copy_paths(&files);
             return;
         }
-        let (ffmpeg, options) = (self.settings.borrow().ffmpeg(), self.settings.borrow().options());
+        let ffmpeg = self.settings.borrow().ffmpeg();
         let cancel = Arc::new(AtomicBool::new(false));
         *self.cancel.borrow_mut() = cancel.clone();
         self.state().set_busy(true);
@@ -450,6 +657,7 @@ impl Controller {
             self.reveal();
             self.state().set_about_open(false);
             self.state().set_settings_open(false);
+            self.editor().set_open(false);
             self.state().set_quit_open(true);
         } else {
             self.exit();

@@ -1,6 +1,8 @@
 //! 변환 결과에 영향을 주는 설정. 기본 창과 원형 메뉴가 함께 사용합니다.
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::edit::Edit;
 use crate::error::{Error, Result};
 use crate::storage::parent_folder;
 
@@ -8,7 +10,7 @@ use crate::storage::parent_folder;
 pub const QUALITIES: [(u8, &str); 4] = [(60, "작은 용량 60"), (75, "균형 75"), (90, "고품질 90"), (100, "최고 100")];
 pub const RESOLUTIONS: [(u16, &str); 3] = [(72, "72 DPI"), (150, "150 DPI"), (300, "300 DPI")];
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Options {
     /// JPG와 WebP의 품질, 1~100.
     pub quality: u8,
@@ -16,11 +18,13 @@ pub struct Options {
     pub dpi: u16,
     /// 비어 있으면 원본과 같은 폴더에 저장합니다.
     pub folder: Option<PathBuf>,
+    /// 이미지별 편집. 기본 창의 작업에만 사용하고 저장하지 않습니다.
+    pub edits: HashMap<PathBuf, Edit>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { quality: 90, dpi: 150, folder: None }
+        Self { quality: 90, dpi: 150, folder: None, edits: HashMap::new() }
     }
 }
 

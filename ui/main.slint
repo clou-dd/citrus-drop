@@ -1,9 +1,38 @@
 import { AboutSlint, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, ButtonKind, CheckBox, Choice, ChipGroup, Label, Section, Sheet } from "controls.slint";
+import { Button, ButtonKind, CheckBox, Choice, ChipGroup, Field, Label, Section, Sheet } from "controls.slint";
 
-export struct FileItem { name: string, folder: string }
+export struct FileItem { name: string, folder: string, image: bool, edits: string }
+export struct Crop { left: float, top: float, right: float, bottom: float }
 export struct HistoryItem { time: string, message: string, failed: bool }
+
+// 이미지 편집 창의 상태입니다. 자르기 영역은 이미지에 대한 0~1 비율입니다.
+export global Editor {
+    in-out property <bool> open;
+    in property <bool> loading;
+    in property <string> name;
+    in property <image> picture;
+    in-out property <Crop> crop: { left: 0, top: 0, right: 1, bottom: 1 };
+    in property <[Choice]> aspects;
+    in-out property <int> aspect;
+    in property <[Choice]> edges;
+    in-out property <int> edge;
+    in-out property <string> edge-text;
+    in property <string> result;
+    in property <bool> valid: true;
+    in property <int> image-count;
+    callback show(int);
+    callback rotate-left();
+    callback rotate-right();
+    callback flip-horizontal();
+    callback flip-vertical();
+    callback pick-aspect(int);
+    callback crop-changed();
+    callback pick-edge(int);
+    callback edge-edited();
+    callback reset();
+    callback apply(bool);
+}
 
 // Rust가 채우는 상태입니다.
 export global State {
@@ -129,7 +158,7 @@ component FileList inherits Rectangle {
                 for file[index] in State.files : Rectangle {
                     accessible-role: list-item;
                     accessible-label: file.name;
-                    accessible-description: file.folder;
+                    accessible-description: file.edits == "" ? file.folder : file.edits + ", " + file.folder;
                     accessible-item-selectable: true;
                     accessible-item-selected: index == State.selected-file;
                     accessible-item-index: index;
@@ -142,6 +171,7 @@ component FileList inherits Rectangle {
                             State.selected-file = index;
                             scope.focus();
                         }
+                        double-clicked => { if (file.image) { Editor.show(index); } }
                     }
                     HorizontalLayout {
                         padding-left: 10px;
@@ -154,6 +184,13 @@ component FileList inherits Rectangle {
                             vertical-alignment: center;
                             overflow: elide;
                             horizontal-stretch: 2;
+                        }
+                        if file.edits != "" : Text {
+                            text: file.edits;
+                            color: Theme.citrus;
+                            font-size: Theme.small;
+                            vertical-alignment: center;
+                            horizontal-stretch: 0;
                         }
                         Text {
                             text: file.folder;
@@ -321,6 +358,13 @@ component Body inherits VerticalLayout {
         HorizontalLayout {
             spacing: 4px;
             Section { text: "파일 " + State.files.length + "개"; horizontal-stretch: 1; }
+            Button {
+                text: "이미지 편집";
+                kind: ButtonKind.quiet;
+                description: "고른 이미지를 돌리고, 자르고, 크기를 바꿉니다.";
+                enabled: State.selected-file >= 0 && State.selected-file < State.files.length && State.files[State.selected-file].image;
+                clicked => { Editor.show(State.selected-file); }
+            }
             Button { text: "위로"; kind: ButtonKind.quiet; enabled: State.selected-file > 0; clicked => { Logic.move-file(-1); } }
             Button {
                 text: "아래로";
@@ -424,6 +468,129 @@ component SettingsSheet inherits Sheet {
     init => { close.focus(); }
 }
 
+component CropHandle inherits TouchArea {
+    callback dragged(length, length);
+    width: 28px;
+    height: 28px;
+    moved => { root.dragged(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y); }
+    Rectangle {
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: root.has-hover || root.pressed ? Theme.citrus-hover : Theme.citrus;
+        border-width: 2px;
+        border-color: Theme.on-citrus;
+    }
+}
+
+component CropView inherits Rectangle {
+    property <float> scale: min(root.width / 1px / max(Editor.picture.width, 1), root.height / 1px / max(Editor.picture.height, 1));
+    frame := Rectangle {
+        width: Editor.picture.width * root.scale * 1px;
+        height: Editor.picture.height * root.scale * 1px;
+        property <length> left: Editor.crop.left * self.width;
+        property <length> top: Editor.crop.top * self.height;
+        property <length> right: Editor.crop.right * self.width;
+        property <length> bottom: Editor.crop.bottom * self.height;
+        // 너무 작아 다시 잡을 수 없는 영역은 만들지 않습니다.
+        property <float> min-x: min(0.5, 24px / self.width);
+        property <float> min-y: min(0.5, 24px / self.height);
+
+        function resize(west: bool, north: bool, dx: length, dy: length) {
+            if (west) {
+                Editor.crop.left = clamp(Editor.crop.left + dx / frame.width, 0, max(0, Editor.crop.right - frame.min-x));
+            } else {
+                Editor.crop.right = clamp(Editor.crop.right + dx / frame.width, min(1, Editor.crop.left + frame.min-x), 1);
+            }
+            if (north) {
+                Editor.crop.top = clamp(Editor.crop.top + dy / frame.height, 0, max(0, Editor.crop.bottom - frame.min-y));
+            } else {
+                Editor.crop.bottom = clamp(Editor.crop.bottom + dy / frame.height, min(1, Editor.crop.top + frame.min-y), 1);
+            }
+            Editor.crop-changed();
+        }
+
+        Image {
+            width: 100%;
+            height: 100%;
+            source: Editor.picture;
+            image-fit: fill;
+            accessible-role: image;
+            accessible-label: Editor.name;
+        }
+        Rectangle { x: 0; y: 0; width: 100%; height: frame.top; background: Theme.scrim; }
+        Rectangle { x: 0; y: frame.bottom; width: 100%; height: frame.height - frame.bottom; background: Theme.scrim; }
+        Rectangle { x: 0; y: frame.top; width: frame.left; height: frame.bottom - frame.top; background: Theme.scrim; }
+        Rectangle { x: frame.right; y: frame.top; width: frame.width - frame.right; height: frame.bottom - frame.top; background: Theme.scrim; }
+        area := TouchArea {
+            x: frame.left;
+            y: frame.top;
+            width: frame.right - frame.left;
+            height: frame.bottom - frame.top;
+            mouse-cursor: move;
+            moved => {
+                // 네 변을 함께 옮기도록 이동량을 먼저 제한합니다.
+                let dx = clamp((self.mouse-x - self.pressed-x) / frame.width, -Editor.crop.left, 1 - Editor.crop.right);
+                let dy = clamp((self.mouse-y - self.pressed-y) / frame.height, -Editor.crop.top, 1 - Editor.crop.bottom);
+                Editor.crop = { left: Editor.crop.left + dx, top: Editor.crop.top + dy, right: Editor.crop.right + dx, bottom: Editor.crop.bottom + dy };
+                Editor.crop-changed();
+            }
+            Rectangle { border-width: 2px; border-color: Theme.citrus; }
+        }
+        CropHandle { x: frame.left - 14px; y: frame.top - 14px; mouse-cursor: nwse-resize; dragged(dx, dy) => { frame.resize(true, true, dx, dy); } }
+        CropHandle { x: frame.right - 14px; y: frame.top - 14px; mouse-cursor: nesw-resize; dragged(dx, dy) => { frame.resize(false, true, dx, dy); } }
+        CropHandle { x: frame.left - 14px; y: frame.bottom - 14px; mouse-cursor: nesw-resize; dragged(dx, dy) => { frame.resize(true, false, dx, dy); } }
+        CropHandle { x: frame.right - 14px; y: frame.bottom - 14px; mouse-cursor: nwse-resize; dragged(dx, dy) => { frame.resize(false, false, dx, dy); } }
+    }
+}
+
+component EditorSheet inherits Sheet {
+    title: Editor.name;
+    sheet-width: 900px;
+    sheet-height: 900px;
+    closed => { Editor.open = false; }
+    Rectangle {
+        vertical-stretch: 1;
+        min-height: 120px;
+        if Editor.loading : Label { text: "이미지를 여는 중입니다."; }
+        if !Editor.loading : CropView { width: parent.width - 32px; height: parent.height - 32px; }
+    }
+    HorizontalLayout {
+        alignment: start;
+        spacing: 8px;
+        Button { text: "왼쪽으로 회전"; enabled: !Editor.loading; clicked => { Editor.rotate-left(); } }
+        Button { text: "오른쪽으로 회전"; enabled: !Editor.loading; clicked => { Editor.rotate-right(); } }
+        Button { text: "좌우 뒤집기"; enabled: !Editor.loading; clicked => { Editor.flip-horizontal(); } }
+        Button { text: "상하 뒤집기"; enabled: !Editor.loading; clicked => { Editor.flip-vertical(); } }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        Section { text: "자르기"; width: 56px; }
+        ChipGroup { label: "자르기 비율"; choices: Editor.aspects; current <=> Editor.aspect; horizontal-stretch: 1; selected(index) => { Editor.pick-aspect(index); } }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        Section { text: "긴 변"; width: 56px; }
+        ChipGroup { label: "긴 변의 길이"; choices: Editor.edges; current <=> Editor.edge; horizontal-stretch: 1; selected(index) => { Editor.pick-edge(index); } }
+        Field { label: "긴 변의 길이 직접 입력"; placeholder: "직접 입력"; width: 110px; text <=> Editor.edge-text; edited => { Editor.edge-edited(); } }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        padding-top: 4px;
+        Label { text: Editor.result; vertical-alignment: center; horizontal-stretch: 1; accessible-live-region: polite; }
+        Button { text: "처음으로"; kind: ButtonKind.quiet; enabled: !Editor.loading; clicked => { Editor.reset(); } }
+        cancel := Button { text: "편집 취소"; kind: ButtonKind.quiet; clicked => { Editor.open = false; } }
+        if Editor.image-count > 1 : Button {
+            text: "모든 이미지에 적용";
+            description: "목록의 모든 이미지에 같은 편집을 적용합니다.";
+            enabled: !Editor.loading && Editor.valid;
+            clicked => { Editor.apply(true); }
+        }
+        Button { text: "편집 적용"; enabled: !Editor.loading && Editor.valid; clicked => { Editor.apply(false); } }
+    }
+    init => { cancel.focus(); }
+}
+
 component QuitSheet inherits Sheet {
     title: "진행 중인 작업을 취소하고 종료할까요?";
     closed => { State.quit-open = false; }
@@ -466,5 +633,6 @@ export component MainWindow inherits Window {
     }
     if State.about-open : AboutSheet { }
     if State.settings-open : SettingsSheet { }
+    if Editor.open : EditorSheet { }
     if State.quit-open : QuitSheet { }
 }

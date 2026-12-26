@@ -4,9 +4,9 @@
 
 **파일을 끌고 Shift를 누르면, 원하는 형식으로 변환됩니다.**
 
-> **v0.5.0 · Pre-release**: 기능을 추가하고 다듬는 개발 중 버전입니다.
+> **v0.6.0 · Pre-release**: 기능을 추가하고 다듬는 개발 중 버전입니다.
 
-**[Windows EXE 다운로드](https://github.com/clou-dd/citrus-drop/releases/download/v0.5.0/CitrusDrop.exe)** · [릴리스 안내](https://github.com/clou-dd/citrus-drop/releases/tag/v0.5.0)
+**[Windows EXE 다운로드](https://github.com/clou-dd/citrus-drop/releases/download/v0.6.0/CitrusDrop.exe)** · [릴리스 안내](https://github.com/clou-dd/citrus-drop/releases/tag/v0.6.0)
 
 Windows 10/11 64비트에서 다운로드한 `CitrusDrop.exe`를 실행하세요. 파일은 서버에 업로드하지 않고 PC에서 처리합니다.
 
@@ -28,7 +28,7 @@ Windows 10/11 64비트에서 다운로드한 `CitrusDrop.exe`를 실행하세요
 
 | 파일 | 할 수 있는 작업 |
 | --- | --- |
-| 이미지 | PNG·JPG·BMP·TIFF·GIF·WebP 변환, PDF 만들기 |
+| 이미지 | PNG·JPG·BMP·TIFF·GIF·WebP 변환, PDF 만들기, 회전·뒤집기·자르기·크기 줄이기 |
 | PDF | 페이지를 PNG·JPG로 저장, 문자만 TXT로 추출 |
 | 영상·음성 | MP4·WebM, MP3·WAV·FLAC·OGG 등으로 변환 |
 | 일반 파일 | ZIP 압축, 전체 경로 복사 |
@@ -39,7 +39,7 @@ Windows 10/11 64비트에서 다운로드한 `CitrusDrop.exe`를 실행하세요
 
 ## 앞으로 추가할 기능
 
-이미지 자르기·크기 변경·회전, PDF 합치기·분할을 추가하고 있습니다.
+PDF 합치기·분할을 추가하고 있습니다.
 
 [상세 사용 안내](docs/USAGE.md) · [변경 내역](docs/CHANGELOG.md) · [개발자 안내](docs/DEVELOPMENT.md) · [문제 제보](https://github.com/clou-dd/citrus-drop/issues)
 

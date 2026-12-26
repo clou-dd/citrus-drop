@@ -4,9 +4,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use citrus_drop::app::Controller;
-use citrus_drop::app::ui::State;
+use citrus_drop::app::ui::{Crop, Editor, State};
 use citrus_drop::storage::Settings;
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
+use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
 
 fn find(controller: &Controller, label: &str) -> Option<ElementHandle> {
@@ -126,6 +127,74 @@ fn window_behaviour() {
     assert!(state.get_output_folder().is_empty());
     press(&controller, "닫기");
     assert!(!state.get_settings_open());
+
+    // 편집은 적용을 눌러야 목록과 결과에 반영합니다. (원본 30×20)
+    let editor = controller.window.global::<Editor>();
+    let open = |label: &str| {
+        press(&controller, label);
+        press(&controller, "이미지 편집");
+        let window = controller.window.as_weak();
+        wait(move || !window.unwrap().global::<Editor>().get_loading());
+        assert!(editor.get_open());
+    };
+    open("첫째.png");
+    assert_eq!(editor.get_result(), "결과 30 × 20px");
+    press(&controller, "오른쪽으로 회전");
+    assert_eq!(editor.get_result(), "결과 20 × 30px");
+    press(&controller, "1:1");
+    assert_eq!(editor.get_result(), "결과 20 × 20px");
+    press(&controller, "편집 취소");
+    assert!(!editor.get_open() && state.get_files().iter().all(|file| file.edits.is_empty()));
+    open("첫째.png");
+    assert_eq!((editor.get_result().as_str(), editor.get_aspect()), ("결과 30 × 20px", 0));
+    editor.set_crop(Crop { left: 0.0, top: 0.5, right: 1.0, bottom: 1.0 });
+    editor.invoke_crop_changed();
+    assert_eq!((editor.get_result().as_str(), editor.get_aspect()), ("결과 30 × 10px", -1));
+    // 모서리와 안쪽을 마우스로 끌어 영역을 바꿉니다. 이미지 밖으로는 나가지 않습니다.
+    press(&controller, "처음으로");
+    let picture = ElementQuery::from_root(&controller.window)
+        .match_descendants()
+        .match_accessible_role(AccessibleRole::Image)
+        .find_all()
+        .into_iter()
+        .find(|element| element.accessible_label().is_some_and(|label| label == "첫째.png"))
+        .unwrap();
+    let (origin, size) = (picture.absolute_position(), picture.size());
+    let drag = |from: (f32, f32), to: (f32, f32)| {
+        let at = |(x, y): (f32, f32)| slint::LogicalPosition::new(origin.x + size.width * x, origin.y + size.height * y);
+        let (window, button) = (controller.window.window(), PointerEventButton::Left);
+        window.dispatch_event(WindowEvent::PointerMoved { position: at(from) });
+        window.dispatch_event(WindowEvent::PointerPressed { position: at(from), button });
+        window.dispatch_event(WindowEvent::PointerMoved { position: at(to) });
+        window.dispatch_event(WindowEvent::PointerReleased { position: at(to), button });
+    };
+    drag((1.0, 1.0), (0.5, 0.5));
+    assert_eq!((editor.get_result().as_str(), editor.get_aspect()), ("결과 15 × 10px", -1));
+    drag((0.25, 0.25), (2.0, 0.25));
+    let crop = editor.get_crop();
+    assert!((crop.left - 0.5).abs() < 0.01 && (crop.right - 1.0).abs() < 0.01 && crop.top.abs() < 0.01, "{crop:?}");
+    editor.set_crop(Crop { left: 0.0, top: 0.5, right: 1.0, bottom: 1.0 });
+    editor.invoke_crop_changed();
+    let field = find(&controller, "긴 변의 길이 직접 입력").unwrap();
+    field.set_accessible_value("abc");
+    assert!(!enabled(&controller, "편집 적용") && editor.get_result().contains("숫자로 입력"));
+    field.set_accessible_value("15");
+    assert_eq!(editor.get_result(), "결과 15 × 5px");
+    press(&controller, "모든 이미지에 적용");
+    assert!(state.get_files().iter().all(|file| file.edits == "자르기, 15px"));
+    press(&controller, "PNG");
+    press(&controller, "변환 실행");
+    wait_idle(&controller);
+    let output = PathBuf::from(history.row_data(0).unwrap().message.as_str());
+    assert_eq!(image::image_dimensions(output).unwrap(), (15, 5));
+    // 다시 열면 이어서 편집하고, 처음으로 돌리면 표시도 지웁니다.
+    open("첫째.png");
+    assert_eq!((editor.get_result().as_str(), editor.get_edge_text().as_str()), ("결과 15 × 5px", "15"));
+    press(&controller, "처음으로");
+    press(&controller, "편집 적용");
+    let files_state = state.get_files();
+    let edited = files_state.iter().filter(|file| !file.edits.is_empty()).map(|file| file.name).collect::<Vec<_>>();
+    assert_eq!(edited, ["둘째.png"]);
 
     // 앱 정보에는 버전과 고지가 있습니다.
     press(&controller, "앱 정보");

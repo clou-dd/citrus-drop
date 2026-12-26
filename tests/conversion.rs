@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use citrus_drop::convert::{convert_image, convert_media, create_archive, load_image, run_process};
+use citrus_drop::edit::Edit;
 use citrus_drop::error::Error;
 use citrus_drop::jobs::{BatchResult, Event, run_batch};
 use citrus_drop::models::{available_operations, normalize_files};
@@ -391,4 +392,31 @@ fn pdf_resolution_sets_the_page_size() {
         load_image(&page).unwrap().width()
     });
     assert!((f64::from(widths[1]) / f64::from(widths[0]) - 300.0 / 72.0).abs() < 0.02, "{widths:?}");
+}
+
+#[test]
+fn edits_apply_to_images_and_pdfs_but_never_to_the_original() {
+    let folder = folder();
+    let source = sample(folder.path());
+    let original = fs::read(&source).unwrap();
+    let mut edit = Edit::default();
+    edit.long_edge = Some(20);
+    edit.rotate_right();
+    edit.crop_to_aspect((80, 40), Some(1.0));
+    let edited = Options { edits: [(source.clone(), edit)].into(), ..options() };
+
+    let image = load_image(&convert_image(&source, "png", &edited, &RUN).unwrap()).unwrap();
+    assert_eq!(image.dimensions(), (20, 20));
+    let whole = load_image(&convert_image(&source, "png", &options(), &RUN).unwrap()).unwrap();
+    assert_eq!(whole.dimensions(), (80, 40));
+
+    // 가로 이미지를 세로로 돌리면 PDF 페이지도 세로입니다.
+    let mut edit = Edit::default();
+    edit.rotate_left();
+    let edited = Options { edits: [(source.clone(), edit)].into(), ..options() };
+    let document = images_to_pdf(std::slice::from_ref(&source), &edited, &RUN, &quiet).unwrap();
+    let pages = convert_pdf(&document, "pdf_png", &options(), &RUN, &quiet).unwrap();
+    let page = load_image(&pages.join("page-1.png")).unwrap();
+    assert!(page.height() > page.width());
+    assert_eq!(fs::read(&source).unwrap(), original);
 }

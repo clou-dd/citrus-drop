@@ -266,6 +266,53 @@ export component ChipGroup inherits Rectangle {
     }
 }
 
+export component Field inherits Rectangle {
+    in property <string> label;
+    in property <string> placeholder;
+    in-out property <string> text <=> input.text;
+    callback edited();
+
+    accessible-role: text-input;
+    accessible-label: root.label;
+    accessible-value: root.text;
+    accessible-placeholder-text: root.placeholder;
+    accessible-action-set-value(value) => {
+        root.text = value;
+        root.edited();
+    }
+    forward-focus: input;
+    height: 36px;
+    horizontal-stretch: 0;
+    border-radius: 8px;
+    border-width: 2px;
+    border-color: input.has-focus ? Theme.citrus : Theme.line;
+    background: Theme.ground;
+    clip: true;
+
+    if input.text == "" && input.preedit-text == "" : Label {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        text: root.placeholder;
+        wrap: no-wrap;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    input := TextInput {
+        accessible-role: none;
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        color: Theme.text;
+        font-size: Theme.body;
+        vertical-alignment: center;
+        single-line: true;
+        selection-background-color: Theme.citrus;
+        selection-foreground-color: Theme.on-citrus;
+        edited => { root.edited(); }
+    }
+}
+
 // 확인 창과 정보 창의 공통 틀입니다. 뒤 화면의 입력을 막고 Esc로 닫습니다.
 export component Sheet inherits Rectangle {
     in property <length> sheet-width: 420px;

@@ -27,6 +27,7 @@ Linux에서도 화면과 변환을 개발·테스트할 수 있습니다. 전역
 | `src/gesture.rs` | 드래그 중 Shift를 알아보는 상태 기계 |
 | `src/platform/windows.rs` | 트레이, 원형 메뉴 창, OLE 파일 드롭, 입력 상태 |
 | `src/models.rs` | 지원 형식과 메뉴 규칙 |
+| `src/edit.rs` | 이미지 회전·뒤집기·자르기·크기 변경 |
 | `src/options.rs` | 품질·해상도·저장 위치 |
 | `src/convert.rs`, `src/pdf.rs` | 이미지·FFmpeg·ZIP, PDF 처리 |
 | `src/jobs.rs` | 일괄 처리·취소·작업 기록 |
